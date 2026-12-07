@@ -12,7 +12,7 @@ from krok.perception.measures import day_window
 
 from .context import Context, Meeting, min_between, param, within
 
-ID_PATTERN = re.compile(r"^(?P<class_id>.+)#(?P<n>[1-9]\d*)$")
+ID_PATTERN = re.compile(r"(?P<class_id>.+)#(?P<n>[1-9]\d*)")
 
 
 def _v(rule: Rule, message: str, meetings: Iterable[Meeting] = (), class_ids: Iterable[str] = ()) -> Violation:
@@ -50,17 +50,25 @@ def _by(ctx: Context, key) -> dict[tuple, list[Meeting]]:
 
 
 def _consecutive(ctx: Context, plans: Iterable[str]) -> Iterator[tuple[Meeting, Meeting]]:
-  """Kolejne zajęcia (bez nakładania) w planach studentów, prowadzących lub sal, w każdym tygodniu, bez powtórzeń."""
+  """Kolejne zajęcia w planach studentów, prowadzących lub sal, w każdym tygodniu, bez powtórzeń.
+
+  Para to (spotkanie kończące się najpóźniej spośród wcześniejszych, następne spotkanie), więc spotkanie
+  zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy po dłuższym, nawet przy wyłączonych regułach kolizji.
+  Nakładające się spotkania nie tworzą pary (to kolizja).
+  """
   seen = set()
   sources = {"students": ctx.students, "lecturers": ctx.lecturer_days, "rooms": ctx.room_days}
   for name in plans:
     for week in ctx.weeks:
       for days in sources[name][week].values():
         for ms in days.values():
-          for x, y in zip(ms, ms[1:]):
-            if y.start >= x.end and (x.index, y.index) not in seen:
-              seen.add((x.index, y.index))
-              yield x, y
+          last = ms[0]
+          for y in ms[1:]:
+            if y.start >= last.end and (last.index, y.index) not in seen:
+              seen.add((last.index, y.index))
+              yield last, y
+            if y.end > last.end:
+              last = y
 
 
 def spojnosc_planu(ctx: Context, rule: Rule) -> list[Violation]:
@@ -72,7 +80,7 @@ def spojnosc_planu(ctx: Context, rule: Rule) -> list[Violation]:
                         ("roomId", a.room_id)):
       if value not in known[kind]:
         out.append(_v(rule, f"{a.id}: nieznane {kind} {value}", [m]))
-    match = ID_PATTERN.match(a.id)
+    match = ID_PATTERN.fullmatch(a.id)  # match z $ przepuściłby końcowe "\n"
     if not match or match["class_id"] != a.class_id:
       out.append(_v(rule, f"id przydziału {a.id!r} nie ma postaci {a.class_id}#n (n ≥ 1)", [m]))
     if c is None:

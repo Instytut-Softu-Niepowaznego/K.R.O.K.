@@ -153,6 +153,10 @@ def test_every_injected_violation_is_detected(mini):
     assert not report.valid and found, f"{rule_id} nie wykryła naruszenia"
     assert next(m for m in report.metrics if m.rule_id == rule_id).value == len(found)
 
+  bad_id = plan0.model_copy(deep=True)
+  bad_id.assignments[0].id += "\n"
+  assert any(v.rule_id == "spojnosc-planu" for v in validate(bad_id, ds0).violations)
+
   # Reguły miękkie na planie z dwóch wykładów dla całego rocznika: każda z 4 grup-liści widzi oba.
   kind = {g.id: g.kind for g in ds0.groups}
   x, y = [a.model_copy() for a in plan0.assignments if kind[a.group_id] == "lecture"][:2]
@@ -173,6 +177,17 @@ def test_every_injected_violation_is_detected(mini):
   late.assignments[1].start = "18:30"
   assert soft_metrics(late, ds0)["pozne-zajecia"] == _end(ds0, late.assignments[1]) - to_minutes("18:30")
   assert soft_metrics(late, ds0, baseline=plan)["stabilnosc-planu"] == 1
+
+  # Spotkanie zagnieżdżone w dłuższym: przerwę i okienko liczy się od końca dłuższego, także bez reguł kolizji.
+  big, inner, after = (x.model_copy(update={"id": f"{x.class_id}#{n}"}) for n in (1, 2, 3))
+  big.start, big.units, inner.start, inner.units = "08:00", 4, "09:00", 1
+  after.start = to_hhmm(_end(ds0, big))  # przerwa 0 min po dłuższym, a długa po zagnieżdżonym
+  nested = plan0.model_copy(deep=True, update={"assignments": [big, inner, after]})
+  for r in nested.rules_snapshot.rules:
+    r.enabled = r.id in ("przerwa-miedzy-zajeciami", "okienka-studentow", "najdluzsze-okienko")
+  report = validate(nested, ds0)
+  assert any(v.rule_id == "przerwa-miedzy-zajeciami" and v.assignment_ids == [big.id, after.id] for v in report.violations)
+  assert {m.rule_id: m.value for m in report.metrics if m.kind == "soft"} == {"okienka-studentow": 0, "najdluzsze-okienko": 0}
 
   # Tydzień B ma okienko, tydzień A nie: wartość to gorszy tydzień, raport podaje oba.
   ab = plan.model_copy(deep=True)

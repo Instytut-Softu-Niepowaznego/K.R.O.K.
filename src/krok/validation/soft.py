@@ -18,11 +18,14 @@ def _mean(total: float, n: int) -> float:
 
 
 def _gaps(days: Days) -> Iterator[int]:
-  """Przerwy między kolejnymi zajęciami w planie (nakładające się spotkania pomija, to kolizja)."""
+  """Przerwy między zajętymi przedziałami planu: od najpóźniejszego dotychczasowego końca do startu następnych zajęć.
+  Spotkanie zagnieżdżone w dłuższym albo z nim kolidujące nie wydłuża okienka."""
   for ms in days.values():
-    for x, y in zip(ms, ms[1:]):
-      if y.start >= x.end:
-        yield y.start - x.end
+    end = ms[0].end
+    for m in ms[1:]:
+      if m.start >= end:
+        yield m.start - end
+      end = max(end, m.end)
 
 
 def _per_leaf(ctx: Context, week: str, value) -> Stats:
