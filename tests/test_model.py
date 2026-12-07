@@ -2,23 +2,24 @@ import json
 import re
 from pathlib import Path
 
-from krok.model import Building, Calendar, Class, Config, Faculty, Group, Lecturer, Program, Room, StudyField, Subject, reference_errors
+from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, Program, Room, RulesSnapshot,
+                        StudyField, Subject, reference_errors)
 from krok.generator import generate, load_preset
 
 DOCS = Path(__file__).parent.parent / "docs" / "etap1"
 
 
-def doc_examples(name: str = "model-domeny.md") -> list[dict]:
-  """Bloki JSON z dokumentu w docs/etap1, bez skróconych przykładów z "..."."""
+def doc_examples(name: str = "model-domeny.md", abbreviated: bool = False) -> list[dict]:
+  """Bloki JSON z dokumentu w docs/etap1. Skrócone przykłady z "..." tylko przy `abbreviated=True`."""
   blocks = re.findall(r"```json\n(.*?)```", (DOCS / name).read_text(encoding="utf-8"), re.S)
-  return [json.loads(b) for b in blocks if '"..."' not in b]
+  return [json.loads(b) for b in blocks if abbreviated or '"..."' not in b]
 
 
 def test_doc_examples_match_model():
   """Przykłady ze specyfikacji muszą przechodzić walidację — inaczej model i docs się rozjechały."""
   ex = doc_examples()
-  Config.model_validate({"timeGrid": ex[1]["timeGrid"], "roomTypes": ["lab-it"], "walkingSpeedKmh": 5, "routeFactor": 1.3,
-                         "rules": ex[0]["rules"]})
+  cfg = Config.model_validate({"timeGrid": ex[1]["timeGrid"], "roomTypes": ["lab-it"], "walkingSpeedKmh": 5,
+                               "routeFactor": 1.3, "rules": ex[0]["rules"]})
   Calendar.model_validate(ex[2]["calendar"])
   for cls, key in [(Faculty, "faculties"), (StudyField, "fields"), (Program, "programs"), (Group, "groups")]:
     for item in ex[3][key]:
@@ -28,6 +29,13 @@ def test_doc_examples_match_model():
   Lecturer.model_validate(ex[6])
   Subject.model_validate(ex[7])
   Class.model_validate(ex[8])
+
+  # Przykład planu ma skrócony rulesSnapshot: klucze z docs muszą być polami modelu, a reszta przejść walidację.
+  plan = next(b for b in doc_examples(abbreviated=True) if "assignments" in b)
+  snapshot = RulesSnapshot.from_config(cfg).model_dump(mode="json")
+  assert set(plan["rulesSnapshot"]) == set(snapshot)
+  parsed = Plan.model_validate({**plan, "rulesSnapshot": snapshot})
+  assert Plan.model_validate_json(parsed.model_dump_json()) == parsed
 
 
 def test_criteria_config_matches_model():
