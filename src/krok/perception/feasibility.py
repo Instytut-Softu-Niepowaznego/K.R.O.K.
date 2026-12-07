@@ -99,6 +99,9 @@ def _max_units(ds: Dataset) -> int | None:
 SCHEDULED = ("komplet-godzin",)
 
 
+LIMIT_CODES = {"limit-prowadzacego", "limit-puli", "limit-kompetencji"}
+
+
 def _need(infos: list[ClassInfo], week: str, minutes: bool = False) -> float:
   """Zapotrzebowanie w tygodniu A lub B: jednostki albo minuty spotkań zajęć `every` i danego tygodnia."""
   return sum((i.meetings * i.meeting_minutes if minutes else i.cls.units_per_week) for i in infos if i.in_week(week))
@@ -257,31 +260,26 @@ class _Checker:
                    "dostepnosc-prowadzacego", [i.cls.id for i in infos if i.study_mode == m], [comp],
                    (*comp_rules, "kolizja-prowadzacych"))
 
-    self._shared_limits(lec_by_id, subjects)
+    self._shared_limits(lec_by_id)
 
     for lec in self.ds.lecturers:
       if not self.s.lecturer_availability.get(lec.id) and lec.id not in pinned:
         self.add("prowadzacy-bez-dostepnosci", "warning", f"{lec.id} nie ma żadnej dostępności", ids=[lec.id])
     return balances
 
-  def _shared_limits(self, lec_by_id: dict, subjects: dict) -> None:
+  def _shared_limits(self, lec_by_id: dict) -> None:
     """Zajęcia, które może poprowadzić tylko zbiór osób S (`available`: przydział, pula albo kompetencja, po
-    dostępności), wymagają najwyżej tyle, ile suma limitów S. Zajęcia z jednego źródła sprawdzają kody wyżej,
-    tu łączymy różne źródła, np. pulę z jedną osobą i przedmiot, którego kompetencję ma tylko ona."""
-    def source(i: ClassInfo) -> tuple:
-      if i.cls.lecturer_id:
-        return ("pin", i.cls.lecturer_id)
-      if subjects[i.cls.subject_id].pool(i.cls.form) is not None:
-        return ("pool", i.cls.subject_id, i.cls.form)
-      return ("comp", i.competence)
-
+    dostępności), wymagają najwyżej tyle, ile suma limitów S. Łapie np. pulę z jedną osobą razem z przedmiotem,
+    którego kompetencję ma tylko ona, albo długie zajęcia, które mieszczą się w dostępności jednej osoby z kilku.
+    Zbiór, którego wszystkie zajęcia zgłosiła już inna kontrola limitu, jest pomijany, żeby nie dublować błędów."""
+    covered = {cid for p in self.problems if p.code in LIMIT_CODES for cid in p.class_ids}
     infos = [i for i in self.s.classes.values() if i.available]
     reported: list[frozenset] = []
     for group in sorted({frozenset(i.available) for i in infos}, key=lambda s: (len(s), sorted(s))):
       if any(r <= group for r in reported):
         continue  # nadzbiór przeciążonego zbioru: ta sama przeszkoda
       inside = [i for i in infos if set(i.available) <= group]
-      if len({source(i) for i in inside}) < 2:
+      if all(i.cls.id in covered for i in inside):
         continue
       limit = sum(lec_by_id[lid].max_units_weekly for lid in group)
       week = max(WEEKS, key=lambda w: _need(inside, w))

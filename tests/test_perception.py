@@ -130,6 +130,23 @@ def _shared_lecturer(ds):
   lec.max_units_weekly = max(need.values())
 
 
+def _long_class_one_lecturer(ds):
+  """Przedmiot z dwiema osobami z kompetencją: krótkie zajęcia może prowadzić każda, a 4-jednostkowe mieszczą się
+  tylko w dostępności A, której limit jest mniejszy. Kontrole puli, kompetencji i trybu tego nie widzą."""
+  s = ds.subjects[0]
+  s.lecturer_pools = None
+  long = next(c for c in ds.classes if c.subject_id == s.id)
+  long.units_per_week = long.units_per_meeting = 4
+  a = next(lec for lec in ds.lecturers if s.competence in lec.competences)
+  b = next(lec for lec in ds.lecturers if lec is not a)
+  for lec in ds.lecturers:
+    lec.competences = [c for c in lec.competences if c != s.competence or lec is a]
+  b.competences.append(s.competence)
+  a.availability = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  b.availability = [Availability(day=d, from_="08:00", to="09:50") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]  # 2 jednostki
+  a.max_units_weekly, b.max_units_weekly = 3, 40
+
+
 @pytest.mark.parametrize("preset, broken, code", [
   ("mini", _few_lab_rooms, "za-malo-sal"),
   ("mini", _daily_limit, "spotkanie-ponad-limit-dzienny"),
@@ -139,6 +156,7 @@ def _shared_lecturer(ds):
   ("mini", _pinned_outsider, "przydzial-bez-kompetencji"),
   ("kierunek", _competence_two_hours, "za-malo-czasu-kompetencji"),
   ("mini", _shared_lecturer, "limit-wspolnych-prowadzacych"),
+  ("mini", _long_class_one_lecturer, "limit-wspolnych-prowadzacych"),
 ], ids=lambda x: x.__name__.strip("_") if callable(x) else None)
 def test_each_obstacle_is_detected(preset, broken, code):
   """Celowo zepsute dane dają w raporcie właściwy kod przeszkody."""
