@@ -68,8 +68,7 @@ def greedy_plan(ds) -> Plan:
 
 @pytest.fixture(scope="module")
 def mini():
-  # Domyślne ziarno 42 daje mini bez poprawnego planu (P-0003: 14 wymuszonych jednostek przy limicie 13).
-  ds = generate(load_preset("mini"), seed=1).dataset
+  ds = generate(load_preset("mini")).dataset
   return ds, greedy_plan(ds)
 
 
