@@ -3,7 +3,6 @@
 Każda funkcja dostaje kontekst i regułę z `rulesSnapshot` i zwraca listę naruszeń.
 """
 
-import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
@@ -189,15 +188,10 @@ def dostepnosc_prowadzacego(ctx: Context, rule: Rule) -> list[Violation]:
 def blokady_zasobow(ctx: Context, rule: Rule) -> list[Violation]:
   """Blokady na cały semestr: spotkanie nachodzi na przedział wycięty blokadą sali, prowadzącego albo grupy,
   której studenci w nim uczestniczą (ona, jej przodkowie i podgrupy: wykład rocznika łamie blokadę laboratorium).
-  Przedziały liczy percepcja (#10). Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego`."""
-  window = day_window(ctx.grid)
+  Przedziały liczy percepcja (#10): blokada bez godzin to cały dzień, z godzinami tylko te godziny.
+  Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego`."""
   def hit(kind: str, rid: str, m: Meeting) -> bool:
-    for s, e in ctx.state.block_cuts.get((kind, rid), []):
-      if (s, e) == window:  # blokada całego dnia, także poza godzinami zajęć
-        s, e = 0, math.inf
-      if s < m.end and m.start < e:
-        return True
-    return False
+    return any(s < m.end and m.start < e for s, e in ctx.state.block_cuts.get((kind, rid), []))
 
   out = []
   for m in ctx.meetings:

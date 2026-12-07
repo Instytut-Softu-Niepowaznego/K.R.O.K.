@@ -1,6 +1,6 @@
 # Walidator planu (#36)
 
-Walidator ocenia gotowy plan regułami z `config.json` i daje raport z [kryteriów](../etap1/kryteria.md#raport): wartość każdej włączonej reguły, statystyki, spełnienie wartości docelowej i listę naruszeń. Ta sama baza reguł ocenia plany z solvera (#17), z puli wariantów (#37) i z agenta, a wektor reguł miękkich jest wejściem uczenia wag (#38).
+Walidator ocenia gotowy plan regułami z `config.json` i daje raport z [kryteriów](../etap1/kryteria.md#raport): wartość każdej włączonej reguły, statystyki, spełnienie wartości docelowej i listę naruszeń. Ta sama baza reguł ma oceniać plany z solvera (#17) i z puli wariantów (#37), a wektor reguł miękkich jest wejściem uczenia wag (#38). Agent nadal używa prototypu (`validate_plan` w `src/krok/harness/plan.py`): podpięcie tego walidatora jako narzędzia agenta to #13.
 
 ```python
 from krok.validation import validate, soft_metrics
@@ -18,7 +18,7 @@ report = validate(new_plan, dataset, baseline=old_plan)   # stabilnosc-planu wzg
 
 Rejestr funkcji po `rule.id` (`src/krok/validation/hard.py`, `soft.py`). Nowy rodzaj reguły to nowa funkcja i wpis w rejestrze.
 
-- Nieznane albo powtórzone `id`, brak wymaganego parametru (np. `maxUnits`), statystyka w `target`, której reguła nie liczy, cel reguły twardej inny niż `total` = 0 i tryb studiów programu bez dni (brak klucza albo pusta lista w `daysByStudyMode`) to `ConfigError`, a nie cicho pominięta reguła albo błędny wynik.
+- Nieznane albo powtórzone `id`, brak wymaganego parametru albo parametr złego typu (np. `maxUnits` jako tekst), statystyka w `target`, której reguła nie liczy, cel reguły twardej inny niż `total` = 0 i tryb studiów programu bez dni (brak klucza albo pusta lista w `daysByStudyMode`) to `ConfigError`, a nie cicho pominięta reguła albo błędny wynik. Parametry i `target` są sprawdzane także dla wyłączonych reguł, żeby błąd nie ujawnił się dopiero po ich włączeniu.
 - `enabled: false` pomija regułę. Wyłączona reguła twarda trafia do `warnings` raportu.
 - Każda reguła ma obsługę tylko w jednej postaci: reguły twarde z kryteriów są tylko twarde, a miękkie tylko miękkie. Inny `kind` w konfiguracji to `ConfigError`, bo reguła miękka oznaczona jako twarda nie unieważniałaby planu, a twarda oznaczona jako miękka trafiłaby do wektora uczenia (#38).
 - Reguła twarda bez `target` ma cel `total` = 0. Reguła miękka bez `target` jest zawsze spełniona.
@@ -30,7 +30,7 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 |---|---|
 | kolizje, `przerwa-miedzy-zajeciami`, `czas-przejscia` | jedna para spotkań to jedno naruszenie, także gdy dotyczy kilku grup-liści albo obu tygodni |
 | `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka, przejścia | kolejne zajęcia liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy, nie wydłuża okienka i nie tworzy przejścia, także przy wyłączonych regułach kolizji |
-| `blokady-zasobow` | spotkanie nachodzi na przedział blokady na cały semestr (`EnvironmentState.block_cuts` z #10) sali, prowadzącego albo grupy, której studenci w nim uczestniczą: samej grupy, jej przodków i podgrup, więc wykład rocznika łamie blokadę laboratorium. Blokada całego dnia obejmuje też godziny poza `dayStart`–`dayEnd`. Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego` |
+| `blokady-zasobow` | spotkanie nachodzi na przedział blokady na cały semestr (`EnvironmentState.block_cuts` z #10) sali, prowadzącego albo grupy, której studenci w nim uczestniczą: samej grupy, jej przodków i podgrup, więc wykład rocznika łamie blokadę laboratorium. Blokada bez godzin obejmuje cały dzień (także poza `dayStart`–`dayEnd`), a blokada z `fromTime`–`toTime` tylko te godziny. Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego` |
 | `godziny-dnia` | przy wiszącym `groupId` dzień sprawdza się trybem grupy zajęć, a gdy i ich nie ma, względem `timeGrid.days` |
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |

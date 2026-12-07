@@ -1,14 +1,29 @@
 """Walidator planu: rejestr reguł po `rule.id` i raport (docs/etap1/kryteria.md, „Jak liczymy: walidator”)."""
 
 from time import perf_counter
+from typing import Annotated
+
+from pydantic import Field, TypeAdapter, ValidationError
 
 from krok.model import Dataset, Performance, Plan, PlanReport, RuleMetric, SoftMetrics, Target
+from krok.model.base import StudyMode, Time
 
 from .context import ConfigError, build_context
 from .hard import HARD
-from .soft import SOFT
+from .soft import SOFT, STATS
 
 RULE_IDS = [*HARD, *SOFT]
+
+_COUNT = TypeAdapter(Annotated[int, Field(ge=0, strict=True)])
+_MINUTES = TypeAdapter(Annotated[float, Field(ge=0, strict=True)])
+# Wymagane parametry reguł i ich typy (docs/etap1/kryteria.md). Sprawdzane także dla wyłączonych reguł.
+PARAMS = {
+  "max-jednostek-dziennie": {"maxUnits": _COUNT},
+  "okienka-studentow": {"toleranceMinutes": _MINUTES},
+  "najdluzsze-okienko": {"maxGapMinutes": _MINUTES},
+  "przejscia-miedzy-budynkami": {"maxPerDay": _COUNT},
+  "pozne-zajecia": {"after": TypeAdapter(Time), "studyModes": TypeAdapter(list[StudyMode])},
+}
 
 
 def _check_rules(plan: Plan, ds: Dataset) -> None:
@@ -25,6 +40,21 @@ def _check_rules(plan: Plan, ds: Dataset) -> None:
            if r.kind != ("hard" if r.id in HARD else "soft")]
   if wrong:
     raise ConfigError(f"reguły z rodzajem bez obsługi: {', '.join(wrong)}")
+  # Parametry i statystyki w target sprawdzamy dla wszystkich reguł, także wyłączonych: włączenie reguły
+  # nie może dopiero wtedy ujawnić błędu konfiguracji.
+  for r in rules:
+    for name, adapter in PARAMS.get(r.id, {}).items():
+      if name not in r.params:
+        raise ConfigError(f"reguła {r.id}: brak parametru {name}")
+      try:
+        adapter.validate_python(r.params[name])
+      except ValidationError:
+        raise ConfigError(f"reguła {r.id}: niepoprawny parametr {name}={r.params[name]!r}") from None
+    stats = STATS.get(r.id, {"total"})
+    unknown_stats = [t.stat for t in r.target or [] if t.stat not in stats]
+    if unknown_stats:
+      raise ConfigError(f"reguła {r.id}: nieznana statystyka w target: {', '.join(unknown_stats)} "
+                        f"(są: {', '.join(sorted(stats))})")
   # Reguła twarda ma zawsze cel 0 naruszeń (kryteria), inny target dawałby met przy naruszeniach.
   targeted = [r.id for r in rules if r.kind == "hard" and r.target is not None
               and [(t.stat, t.max) for t in r.target] != [("total", 0)]]
@@ -65,9 +95,6 @@ def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanRepor
       stats = max(weeks.values(), key=lambda s: s["total"])  # gorszy tydzień; przy remisie A
       by_week = weeks if len(weeks) > 1 else None
     target = rule.target if rule.target is not None else [Target(stat="total", max=0)] if rule.kind == "hard" else []
-    missing = [t.stat for t in target if t.stat not in stats]
-    if missing:
-      raise ConfigError(f"reguła {rule.id}: nieznana statystyka w target: {', '.join(missing)} (są: {', '.join(stats)})")
     # Cel musi spełniać każdy tydzień: gorszy pod względem total nie musi być gorszy w innej statystyce.
     met = all(w[t.stat] <= t.max for w in weeks.values() for t in target)
     metrics.append(RuleMetric(rule_id=rule.id, kind=rule.kind, value=stats["total"], unit=unit, stats=stats,

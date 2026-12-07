@@ -8,7 +8,7 @@ from krok.model import Assignment, Plan, ResourceBlock, RulesSnapshot, Scope, Ta
 from krok.perception import build_state
 from krok.perception.measures import day_window
 from krok.validation import ConfigError, meeting_end, soft_metrics, validate
-from krok.validation.soft import SOFT
+from krok.validation.soft import SOFT, STATS
 
 
 def greedy_plan(ds) -> Plan:
@@ -79,6 +79,7 @@ def test_valid_plan_has_no_hard_violations_and_full_soft_vector(mini):
   assert report.valid, [v.message for v in report.violations]
   assert [m.rule_id for m in report.metrics] == [r.id for r in plan.rules_snapshot.rules]
   assert all(m.met for m in report.metrics if m.kind == "hard")
+  assert all(set(m.stats) == STATS[m.rule_id] for m in report.metrics if m.kind == "soft")
   vector = soft_metrics(plan, ds)
   assert set(vector) == {r.id for r in plan.rules_snapshot.rules if r.kind == "soft"} and len(vector) == 7
   assert report.performance.validate_seconds < 1
@@ -173,6 +174,12 @@ def test_every_injected_violation_is_detected(mini):
                                                 from_=ds.calendar.semester_start, to=ds.calendar.semester_end))
   found = [v.message for v in validate(plan, ds).violations if v.rule_id == "blokady-zasobow" and lecture.id in v.assignment_ids]
   assert any(lab_group in msg for msg in found) and any("prowadzący" in msg for msg in found), found
+  # Blokada z jawnymi godzinami równymi oknu dnia nie obejmuje spotkania o 21:00 (tylko blokada bez godzin to cały dzień).
+  grid = ds0.config.time_grid
+  ds.calendar.exceptions = [ResourceBlock(id="timed", type="resourceBlock", scope=Scope(room_ids=[late.room_id]),
+                                          from_=ds.calendar.semester_start, to=ds.calendar.semester_end,
+                                          from_time=grid.day_start, to_time=grid.day_end)]
+  assert not [v for v in validate(plan, ds).violations if v.rule_id == "blokady-zasobow" and late.id in v.assignment_ids]
 
   # Dzień spotkania sprawdza się trybem grupy zajęć także przy wiszącym groupId.
   sunday = plan0.model_copy(deep=True)
@@ -255,6 +262,11 @@ def test_rules_are_data(mini, monkeypatch):
     (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.pop("full-time"), "nie ma dni dla trybów: full-time"),
     (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.update({"full-time": []}), "nie ma dni dla trybów: full-time"),
     (lambda p: setattr(rule_of(p, "kolizja-grup"), "target", []), "celem innym niż total = 0: kolizja-grup"),
+    (lambda p: rule_of(p, "max-jednostek-dziennie").params.update(maxUnits="8"), "niepoprawny parametr maxUnits='8'"),
+    (lambda p: (setattr(rule_of(p, "max-jednostek-dziennie"), "enabled", False),
+                rule_of(p, "max-jednostek-dziennie").params.clear()), "brak parametru maxUnits"),
+    (lambda p: (setattr(rule_of(p, "okienka-studentow"), "enabled", False),
+                setattr(rule_of(p, "okienka-studentow"), "target", [Target(stat="nie-ma", max=1)])), "nieznana statystyka"),
   ]
   for mutate, message in bad_rules:
     p = plan.model_copy(deep=True)
@@ -265,11 +277,12 @@ def test_rules_are_data(mini, monkeypatch):
   # Cel przy tygodniach A/B musi spełniać każdy tydzień, nie tylko ten z większym total.
   fn, unit = SOFT["pozne-zajecia"]
   monkeypatch.setitem(SOFT, "pozne-zajecia", (lambda ctx, rule: {"A": {"total": 10, "late": 1}, "B": {"total": 5, "late": 9}}, unit))
+  monkeypatch.setitem(STATS, "pozne-zajecia", {"total", "late"})
   weeks = plan.model_copy(deep=True)
   rule_of(weeks, "pozne-zajecia").target = [Target(stat="late", max=2)]
   metric = next(m for m in validate(weeks, ds).metrics if m.rule_id == "pozne-zajecia")
   assert metric.stats == {"total": 10, "late": 1} and not metric.met
-  monkeypatch.setitem(SOFT, "pozne-zajecia", (fn, unit))
+  monkeypatch.undo()
 
   # Sale zablokowane na cały semestr nie liczą się jako sale, które mieszczą grupę (jak brak-sali w percepcji).
   blocked = ds.model_copy(deep=True)

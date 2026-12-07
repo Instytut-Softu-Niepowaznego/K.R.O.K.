@@ -117,6 +117,18 @@ def stabilnosc_planu(ctx: Context, rule: Rule) -> dict[str, Stats]:
   return out
 
 
+LEAF_STATS = {"total", "meanPerLeafGroup", "maxPerLeafGroup"}
+# Statystyki, które liczy każda reguła miękka: `target` może odwoływać się tylko do nich.
+STATS = {
+  "okienka-studentow": LEAF_STATS,
+  "najdluzsze-okienko": LEAF_STATS,
+  "przejscia-miedzy-budynkami": {"total", "meanPerLeafGroupDay", "daysOverMaxPerDay"},
+  "budynek-macierzysty": {"total", "shareOfUnits"},
+  "rownomierny-rozklad": LEAF_STATS,
+  "pozne-zajecia": {"total"},
+  "stabilnosc-planu": {"total", "changedUnaffected"},
+}
+
 SOFT = {
   "okienka-studentow": (okienka_studentow, "minuty"),
   "najdluzsze-okienko": (najdluzsze_okienko, "okienka"),

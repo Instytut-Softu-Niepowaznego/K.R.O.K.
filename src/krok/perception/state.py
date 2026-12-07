@@ -170,7 +170,9 @@ def build_state(ds: Dataset) -> EnvironmentState:
   for e in ds.calendar.exceptions if apply_blocks else []:
     if not isinstance(e, ResourceBlock) or not _is_full_semester(e, ds):
       continue
-    cut = (to_minutes(e.from_time), to_minutes(e.to_time)) if e.from_time else window
+    # Bez godzin blokada obejmuje cały dzień, nie tylko dayStart–dayEnd (walidator #36 sprawdza nią też spotkania
+    # poza godzinami zajęć). Dostępność i tak jest przycięta do okna dnia, więc wynik percepcji się nie zmienia.
+    cut = (to_minutes(e.from_time), to_minutes(e.to_time)) if e.from_time else (0, 24 * 60)
     for key, ids in targets(e.scope).items():
       for i in ids:
         cuts[(key, i)].append(cut)
