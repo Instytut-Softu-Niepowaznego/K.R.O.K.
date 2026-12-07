@@ -9,6 +9,7 @@ from krok.db.cli import main as db_main
 from krok.events.cli import main as events_main
 from krok.perception.cli import main as env_main
 from krok.perception.quality_cli import main as quality_main
+from krok.pool.cli import main as pool_main
 
 CORRUPT = {"directory": None, "bad-utf8": b"\xff\xfe", "bad-json": b"{zly", "obj": b"{}", "null": b"null"}
 
@@ -37,6 +38,7 @@ def test_every_data_cli_rejects_corrupted_file_with_exit_2(base, tmp_path, capsy
     "krok-events": lambda: events_main(["generate", "--data", str(d), "-q"]),
     "krok-db": lambda: db_main(["--db", str(tmp_path / "krok.db"), "import", str(d)]),
     "krok-quality": lambda: quality_main(["--data", str(d), "-q"]),
+    "krok-pool": lambda: pool_main(["--data", str(d), "--out", str(tmp_path / "pool.json"), "-q"]),
   }
   for name, run in runs.items():
     assert run() == 2, name
