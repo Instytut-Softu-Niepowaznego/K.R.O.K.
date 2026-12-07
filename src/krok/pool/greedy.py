@@ -91,7 +91,7 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
   starts = allowed_starts(grid)  # pusta lista to „żaden start”, jak w walidatorze, a nie brak ograniczenia
   if starts is None:
     starts = list(range(day_start, day_end, grid.start_step_minutes))
-  rules = {r.id: r for r in config.rules}
+  rules = {r.id: r for r in config.rules if r.enabled}  # wyłączona reguła nie ogranicza planu, jak w walidatorze
   max_units = rules["max-jednostek-dziennie"].params["maxUnits"] if "max-jednostek-dziennie" in rules else math.inf
   late = rules.get("pozne-zajecia")
   late_after = to_minutes(late.params["after"]) if late and "after" in late.params else day_end

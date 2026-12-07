@@ -9,6 +9,7 @@ uv run krok-pool --data data/generated/mini        # dane z katalogu (np. z krok
 ```
 
 ```python
+from pathlib import Path
 from krok.pool import generate_pool, PlanPool
 pool = generate_pool(dataset, count=80, seed=42, preset="mini")
 pool = PlanPool.model_validate_json(Path("data/generated/pool-mini.json").read_text())
