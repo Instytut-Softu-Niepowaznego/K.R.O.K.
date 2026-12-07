@@ -226,7 +226,8 @@ def _changed_by_events(rows: list[dict]) -> set[str]:
 ROOM_CODES = {"brak-sali", "za-malo-sal"}
 GROUP_TIME_CODES = {"za-malo-czasu-grupy", "za-duzo-jednostek-grupy", "zablokowana-grupa"}
 LECTURER_CODES = {"brak-kompetencji", "przydzial-bez-kompetencji", "brak-dostepnego-prowadzacego", "za-malo-czasu-prowadzacego",
-                  "za-malo-czasu-puli", "za-malo-czasu-kompetencji", "limit-prowadzacego", "limit-puli", "limit-kompetencji"}
+                  "za-malo-czasu-puli", "za-malo-czasu-kompetencji", "limit-prowadzacego", "limit-puli", "limit-kompetencji",
+                  "limit-wspolnych-prowadzacych"}
 
 
 def _related(problem, state) -> set[str]:

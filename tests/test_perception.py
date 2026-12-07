@@ -3,7 +3,7 @@ import pytest
 
 from krok.generator import generate, load_preset
 from krok.model import Availability, Building, ResourceBlock, Scope
-from krok.perception import analyze, travel_minutes
+from krok.perception import analyze, build_state, travel_minutes
 
 
 def data(name: str = "mini"):
@@ -36,8 +36,9 @@ def test_travel_minutes_formula_from_criteria():
 
 
 def test_clean_presets_have_no_obstacles_across_seeds():
-  """Typowe dane z generatora da się ułożyć. wydzial/35 to regresja: dwie pule z tymi samymi osobami przekraczały limit."""
-  runs = [("mini", s) for s in range(15)] + [("kierunek", s) for s in range(15)] + [("wydzial", s) for s in (None, 35, 42)]
+  """Typowe dane z generatora da się ułożyć. Regresje: wydzial/35 (dwie pule z tymi samymi osobami przekraczały limit),
+  mini/domyślne, mini/36, kierunek/7 (pula z jedną osobą i przedmiot, którego kompetencję ma tylko ona)."""
+  runs = [("mini", s) for s in (*range(15), None, 36)] + [("kierunek", s) for s in range(15)] + [("wydzial", s) for s in (None, 35, 42)]
   for name, seed in runs:
     _, report = analyze(generate(load_preset(name), seed).dataset)
     assert report.errors == 0, (name, seed, [p.message for p in report.problems if p.severity == "error"])
@@ -114,6 +115,62 @@ def _competence_two_hours(ds):
       lec.availability = [Availability(day="Pn", from_="08:00", to="10:00")]  # jedno spotkanie 95 min, nie więcej
 
 
+def _shared_lecturer(ds):
+  """Jedna osoba ma jedyną kompetencję przedmiotu A i jest całą pulą przedmiotu B. Każdy osobno mieści się w jej
+  limicie, razem nie."""
+  a, b = ds.subjects[:2]
+  lec = ds.lecturers[0]
+  for other in ds.lecturers[1:]:
+    other.competences = [c for c in other.competences if c != a.competence]
+  lec.competences = sorted({*lec.competences, a.competence, b.competence})
+  lec.availability = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  a.lecturer_pools = None
+  b.lecturer_pools = {c.form: [lec.id] for c in ds.classes if c.subject_id == b.id}
+  need = {sid: sum(c.units_per_week for c in ds.classes if c.subject_id == sid) for sid in (a.id, b.id)}
+  lec.max_units_weekly = max(need.values())
+
+
+def _long_class_one_lecturer(ds):
+  """Przedmiot z dwiema osobami z kompetencją: krótkie zajęcia może prowadzić każda, a 4-jednostkowe mieszczą się
+  tylko w dostępności A, której limit jest mniejszy. Kontrole puli, kompetencji i trybu tego nie widzą."""
+  s = ds.subjects[0]
+  s.lecturer_pools = None
+  long = next(c for c in ds.classes if c.subject_id == s.id)
+  long.units_per_week = long.units_per_meeting = 4
+  a = next(lec for lec in ds.lecturers if s.competence in lec.competences)
+  b = next(lec for lec in ds.lecturers if lec is not a)
+  for lec in ds.lecturers:
+    lec.competences = [c for c in lec.competences if c != s.competence or lec is a]
+  b.competences.append(s.competence)
+  a.availability = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  b.availability = [Availability(day=d, from_="08:00", to="09:50") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]  # 2 jednostki
+  a.max_units_weekly, b.max_units_weekly = 3, 40
+
+
+def test_shared_limit_does_not_repeat_reported_overload():
+  """Przeciążenie przydziałem na sztywno zgłasza limit-prowadzacego. Zbiór osób, który przekracza limit tylko
+  przez to przeciążenie, nie dostaje drugiego błędu limit-wspolnych-prowadzacych."""
+  ds = data()
+  week = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  a, b = ds.subjects[:2]
+  p, q = ds.lecturers[:2]
+  for lec in ds.lecturers:
+    lec.competences = [c for c in lec.competences if c != b.competence]
+  p.competences = sorted({*p.competences, a.competence, b.competence})
+  q.competences = sorted({*q.competences, b.competence})
+  p.availability = q.availability = week
+  a.lecturer_pools = b.lecturer_pools = None
+  pinned = next(c for c in ds.classes if c.subject_id == a.id)
+  pinned.lecturer_id = p.id
+  p.max_units_weekly = pinned.units_per_week - 1  # sam przydział przekracza limit P
+  # Limit {P, Q} o 1 mniejszy niż wszystkie zajęcia, które mogą poprowadzić tylko P lub Q: bez przydziału P mieszczą się.
+  only_pq = [i for i in build_state(ds).classes.values() if i.available and set(i.available) <= {p.id, q.id}]
+  need = max(sum(i.cls.units_per_week for i in only_pq if i.in_week(w)) for w in ("A", "B"))
+  q.max_units_weekly = need - 1 - p.max_units_weekly
+  report = codes(analyze(ds)[1])
+  assert "limit-prowadzacego" in report and "limit-wspolnych-prowadzacych" not in report, sorted(report)
+
+
 @pytest.mark.parametrize("preset, broken, code", [
   ("mini", _few_lab_rooms, "za-malo-sal"),
   ("mini", _daily_limit, "spotkanie-ponad-limit-dzienny"),
@@ -122,6 +179,8 @@ def _competence_two_hours(ds):
   ("mini", _blocked_cohort, "zablokowana-grupa"),
   ("mini", _pinned_outsider, "przydzial-bez-kompetencji"),
   ("kierunek", _competence_two_hours, "za-malo-czasu-kompetencji"),
+  ("mini", _shared_lecturer, "limit-wspolnych-prowadzacych"),
+  ("mini", _long_class_one_lecturer, "limit-wspolnych-prowadzacych"),
 ], ids=lambda x: x.__name__.strip("_") if callable(x) else None)
 def test_each_obstacle_is_detected(preset, broken, code):
   """Celowo zepsute dane dają w raporcie właściwy kod przeszkody."""
