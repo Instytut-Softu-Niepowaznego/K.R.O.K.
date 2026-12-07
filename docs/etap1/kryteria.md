@@ -76,6 +76,7 @@ Plan może je naruszać. Solver minimalizuje naruszenia zgodnie z wagą. Wagi w 
   Warunek ma postać `{ "stat": "...", "max": liczba }`. Reguła spełnia wartość docelową, gdy spełnia wszystkie swoje warunki. Reguły twarde mają domyślnie `total` = 0.
 - `stabilnosc-planu` działa tylko przy ponownym planowaniu, gdy harness poda plan bazowy. Przy pierwszym układaniu ma wartość 0.
 - `najdluzsze-okienko` liczy się dodatkowo do `okienka-studentow`. To celowe: długie okienko jest gorsze od kilku krótkich o tej samej sumie.
+- **Wektor metryk miękkich** (`SoftMetrics` w `src/krok/model/plan.py`) to `dict[str, float]`: klucz to `id` reguły miękkiej, a wartość to jej `value` z raportu (gorszy z tygodni A i B). Zawiera wszystkie włączone reguły miękkie. Walidator (#36) go zwraca, a uczenie wag (#38) i pula wariantów planów (#37) z niego korzystają.
 
 ## Reguły w konfiguracji
 

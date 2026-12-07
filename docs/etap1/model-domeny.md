@@ -317,6 +317,7 @@ Lista przydziałów. Jeden przydział = jedno spotkanie.
 - `id` przydziału = `classId` + `#` + numer spotkania w tygodniu, więc nie zmienia się po ponownym ułożeniu planu.
 - `rulesSnapshot` to pełna kopia `timeGrid`, `rules`, `walkingSpeedKmh` i `routeFactor` z chwili układania, czyli wszystkiego, od czego zależą godziny i czasy przejść.
 - Koniec zajęć jest wyliczany z `start`, `units` i przerw z `rulesSnapshot`, nie jest przechowywany.
+- Implementacja: `Plan`, `Assignment` i `RulesSnapshot` w `src/krok/model/plan.py` (`RulesSnapshot.from_config` kopiuje zasady z `config.json`). Model nie odrzuca złego formatu ani powtórzeń `id` przydziału, bo zgłasza je walidator jako naruszenie `spojnosc-planu`.
 
 ### Raport
 
