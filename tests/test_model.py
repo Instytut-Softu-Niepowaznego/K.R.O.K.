@@ -62,7 +62,7 @@ def test_reference_errors_finds_broken_references():
   pinned = next(c for c in ds.classes if c.subject_id == subject.id)
   subject.lecturer_pools = {"P": [outsider.id, "P-9999"], pinned.form: [insider.id]}
   pinned.lecturer_id = outsider.id
-  del ds.config.time_grid.days_by_study_mode["full-time"]
+  ds.config.time_grid.days_by_study_mode["full-time"] = []
 
   errors = "\n".join(reference_errors(ds))
   assert "nieznane groupId NIE-MA" in errors

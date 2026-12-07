@@ -153,9 +153,31 @@ def test_every_injected_violation_is_detected(mini):
     assert not report.valid and found, f"{rule_id} nie wykryła naruszenia"
     assert next(m for m in report.metrics if m.rule_id == rule_id).value == len(found)
 
-  bad_id = plan0.model_copy(deep=True)
-  bad_id.assignments[0].id += "\n"
-  assert any(v.rule_id == "spojnosc-planu" for v in validate(bad_id, ds0).violations)
+  for suffix in ("\n", "\u0663"):  # końcowy znak nowej linii, cyfra spoza ASCII
+    bad_id = plan0.model_copy(deep=True)
+    bad_id.assignments[0].id += suffix
+    assert any(v.rule_id == "spojnosc-planu" for v in validate(bad_id, ds0).violations), repr(suffix)
+
+  # Blokady nie zależą od innych reguł i obejmują studentów podgrup: blokada laboratorium łamie wykład rocznika,
+  # a blokada prowadzącego jest zgłaszana także przy wyłączonej dostępności i poza godzinami dnia.
+  kind = {g.id: g.kind for g in ds0.groups}
+  lab_group = next(g.id for g in ds0.groups if g.kind == "lab")
+  lecture = next(a for a in plan0.assignments if kind[a.group_id] == "lecture")
+  ds, plan = ds0.model_copy(deep=True), plan0.model_copy(deep=True)
+  late = next(a for a in plan.assignments if a.id == lecture.id)
+  late.start = "21:00"
+  for r in plan.rules_snapshot.rules:
+    r.enabled = r.id in ("blokady-zasobow", "spojnosc-planu")
+  for scope in (Scope(group_ids=[lab_group]), Scope(lecturer_ids=[lecture.lecturer_id])):
+    ds.calendar.exceptions.append(ResourceBlock(id=f"b{len(ds.calendar.exceptions)}", type="resourceBlock", scope=scope,
+                                                from_=ds.calendar.semester_start, to=ds.calendar.semester_end))
+  found = [v.message for v in validate(plan, ds).violations if v.rule_id == "blokady-zasobow" and lecture.id in v.assignment_ids]
+  assert any(lab_group in msg for msg in found) and any("prowadzący" in msg for msg in found), found
+
+  # Dzień spotkania sprawdza się trybem grupy zajęć także przy wiszącym groupId.
+  sunday = plan0.model_copy(deep=True)
+  sunday.assignments[0].group_id, sunday.assignments[0].day = "NIE-MA", "Nd"
+  assert any(v.rule_id == "godziny-dnia" for v in validate(sunday, ds0).violations)
 
   # Reguły miękkie na planie z dwóch wykładów dla całego rocznika: każda z 4 grup-liści widzi oba.
   kind = {g.id: g.kind for g in ds0.groups}
@@ -231,6 +253,8 @@ def test_rules_are_data(mini, monkeypatch):
     (lambda p: setattr(rule_of(p, "okienka-studentow"), "kind", "hard"), "okienka-studentow \\(hard, obsługa: soft\\)"),
     (lambda p: setattr(rule_of(p, "kolizja-sal"), "kind", "soft"), "kolizja-sal \\(soft, obsługa: hard\\)"),
     (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.pop("full-time"), "nie ma dni dla trybów: full-time"),
+    (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.update({"full-time": []}), "nie ma dni dla trybów: full-time"),
+    (lambda p: setattr(rule_of(p, "kolizja-grup"), "target", []), "celem innym niż total = 0: kolizja-grup"),
   ]
   for mutate, message in bad_rules:
     p = plan.model_copy(deep=True)

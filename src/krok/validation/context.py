@@ -95,6 +95,10 @@ class Context:
   def enabled(self, rule_id: str) -> bool:
     return any(r.id == rule_id and r.enabled for r in self.ds.config.rules)
 
+  def group_of(self, m: Meeting) -> Group | None:
+    """Grupa spotkania; przy wiszącym `groupId` grupa zajęć (błąd zgłasza `spojnosc-planu`)."""
+    return m.group or (self.groups.get(m.cls.group_id) if m.cls else None)
+
   def mode_days(self, group_id: str) -> list[str]:
     return self.state.mode_days(self.group_mode[group_id])
 

@@ -3,6 +3,7 @@
 Każda funkcja dostaje kontekst i regułę z `rulesSnapshot` i zwraca listę naruszeń.
 """
 
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
@@ -12,7 +13,7 @@ from krok.perception.measures import day_window
 
 from .context import Context, Meeting, min_between, param, within
 
-ID_PATTERN = re.compile(r"(?P<class_id>.+)#(?P<n>[1-9]\d*)")
+ID_PATTERN = re.compile(r"(?P<class_id>.+)#(?P<n>[1-9][0-9]*)")  # \d przepuściłby cyfry spoza ASCII
 
 
 def _v(rule: Rule, message: str, meetings: Iterable[Meeting] = (), class_ids: Iterable[str] = ()) -> Violation:
@@ -186,22 +187,29 @@ def dostepnosc_prowadzacego(ctx: Context, rule: Rule) -> list[Violation]:
 
 
 def blokady_zasobow(ctx: Context, rule: Rule) -> list[Violation]:
-  """Blokady na cały semestr. Dostępność po blokadach liczy percepcja (#10). Spotkanie poza godzinami dnia
-  albo poza dostępnością prowadzącego zgłaszają `godziny-dnia` i `dostepnosc-prowadzacego`, nie ta reguła."""
-  out = []
+  """Blokady na cały semestr: spotkanie nachodzi na przedział wycięty blokadą sali, prowadzącego albo grupy,
+  której studenci w nim uczestniczą (ona, jej przodkowie i podgrupy: wykład rocznika łamie blokadę laboratorium).
+  Przedziały liczy percepcja (#10). Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego`."""
   window = day_window(ctx.grid)
-  st = ctx.state
+  def hit(kind: str, rid: str, m: Meeting) -> bool:
+    for s, e in ctx.state.block_cuts.get((kind, rid), []):
+      if (s, e) == window:  # blokada całego dnia, także poza godzinami zajęć
+        s, e = 0, math.inf
+      if s < m.end and m.start < e:
+        return True
+    return False
+
+  out = []
   for m in ctx.meetings:
-    day = m.a.day
-    if day not in ctx.grid.days or not within([window], m):
-      continue
-    if m.room and not within(st.room_availability[m.room.id].get(day, []), m):
+    if m.room and hit("rooms", m.room.id, m):
       out.append(_v(rule, f"{m.a.id}: sala {m.room.id} zablokowana {_when(m)}", [m]))
-    if m.lecturer and within(ctx.lecturer_raw[m.lecturer.id].get(day, []), m) \
-        and not within(st.lecturer_availability[m.lecturer.id].get(day, []), m):
+    if m.lecturer and hit("lecturers", m.lecturer.id, m):
       out.append(_v(rule, f"{m.a.id}: prowadzący {m.lecturer.id} zablokowany {_when(m)}", [m]))
-    if m.group and not within(st.group_availability[m.group.id].get(day, []), m):
-      out.append(_v(rule, f"{m.a.id}: grupa {m.group.id} zablokowana {_when(m)}", [m]))
+    group = ctx.group_of(m)
+    blocked = sorted(g for g in ctx.related.get(group.id, ()) if hit("groups", g, m)) if group else []
+    if blocked:
+      more = f" i {len(blocked) - 3} innych" if len(blocked) > 3 else ""
+      out.append(_v(rule, f"{m.a.id}: zablokowane grupy {', '.join(blocked[:3])}{more} {_when(m)}", [m]))
   return out
 
 
@@ -238,8 +246,11 @@ def godziny_dnia(ctx: Context, rule: Rule) -> list[Violation]:
   out = []
   for m in ctx.meetings:
     why = []
-    if m.group and m.a.day not in ctx.mode_days(m.group.id):
-      why.append(f"dzień {m.a.day} spoza trybu {ctx.group_mode[m.group.id]}")
+    group = ctx.group_of(m)
+    if group and m.a.day not in ctx.mode_days(group.id):
+      why.append(f"dzień {m.a.day} spoza trybu {ctx.group_mode[group.id]}")
+    elif not group and m.a.day not in grid.days:
+      why.append(f"dzień {m.a.day} spoza timeGrid.days")
     if m.start < start:
       why.append(f"start przed {grid.day_start}")
     if m.end > end:

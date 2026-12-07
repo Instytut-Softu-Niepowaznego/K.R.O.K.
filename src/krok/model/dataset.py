@@ -147,7 +147,7 @@ def reference_errors(ds: Dataset) -> list[str]:
     ref(f"programs/{p.id}", "fieldId", p.field_id, fields)
   # Bez prefiksu kolekcja/id: import (#9) zgłasza ten błąd, ale nie odrzuca programów.
   mode_days = ds.config.time_grid.days_by_study_mode
-  for mode in sorted({p.study_mode for p in ds.programs} - set(mode_days)):
+  for mode in sorted(m for m in {p.study_mode for p in ds.programs} if not mode_days.get(m)):
     errors.append(f"config: tryb {mode} nie ma dni w timeGrid.daysByStudyMode, a mają go programy "
                   f"{', '.join(sorted(p.id for p in ds.programs if p.study_mode == mode))}")
   for g in ds.groups:

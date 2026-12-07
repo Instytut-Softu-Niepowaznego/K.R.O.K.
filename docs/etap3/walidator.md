@@ -18,7 +18,7 @@ report = validate(new_plan, dataset, baseline=old_plan)   # stabilnosc-planu wzg
 
 Rejestr funkcji po `rule.id` (`src/krok/validation/hard.py`, `soft.py`). Nowy rodzaj reguły to nowa funkcja i wpis w rejestrze.
 
-- Nieznane albo powtórzone `id`, brak wymaganego parametru (np. `maxUnits`), statystyka w `target`, której reguła nie liczy, i tryb studiów programu bez dni w `daysByStudyMode` to `ConfigError`, a nie cicho pominięta reguła albo błędny wynik.
+- Nieznane albo powtórzone `id`, brak wymaganego parametru (np. `maxUnits`), statystyka w `target`, której reguła nie liczy, cel reguły twardej inny niż `total` = 0 i tryb studiów programu bez dni (brak klucza albo pusta lista w `daysByStudyMode`) to `ConfigError`, a nie cicho pominięta reguła albo błędny wynik.
 - `enabled: false` pomija regułę. Wyłączona reguła twarda trafia do `warnings` raportu.
 - Każda reguła ma obsługę tylko w jednej postaci: reguły twarde z kryteriów są tylko twarde, a miękkie tylko miękkie. Inny `kind` w konfiguracji to `ConfigError`, bo reguła miękka oznaczona jako twarda nie unieważniałaby planu, a twarda oznaczona jako miękka trafiłaby do wektora uczenia (#38).
 - Reguła twarda bez `target` ma cel `total` = 0. Reguła miękka bez `target` jest zawsze spełniona.
@@ -30,7 +30,8 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 |---|---|
 | kolizje, `przerwa-miedzy-zajeciami`, `czas-przejscia` | jedna para spotkań to jedno naruszenie, także gdy dotyczy kilku grup-liści albo obu tygodni |
 | `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka, przejścia | kolejne zajęcia liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy, nie wydłuża okienka i nie tworzy przejścia, także przy wyłączonych regułach kolizji |
-| `blokady-zasobow` | spotkanie poza godzinami dnia albo poza dostępnością prowadzącego zgłaszają `godziny-dnia` i `dostepnosc-prowadzacego`, a nie ta reguła |
+| `blokady-zasobow` | spotkanie nachodzi na przedział blokady na cały semestr (`EnvironmentState.block_cuts` z #10) sali, prowadzącego albo grupy, której studenci w nim uczestniczą: samej grupy, jej przodków i podgrup, więc wykład rocznika łamie blokadę laboratorium. Blokada całego dnia obejmuje też godziny poza `dayStart`–`dayEnd`. Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego` |
+| `godziny-dnia` | przy wiszącym `groupId` dzień sprawdza się trybem grupy zajęć, a gdy i ich nie ma, względem `timeGrid.days` |
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |
 | `komplet-godzin` | jedno naruszenie na każde brakujące albo nadmiarowe spotkanie |

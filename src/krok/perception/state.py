@@ -49,6 +49,8 @@ class EnvironmentState:
   leaf_groups: list[Group]
   ancestors: dict[str, list[str]]  # grupa → ona sama i jej przodkowie
   full_semester_blocks: dict[str, list[str]]  # "rooms" / "lecturers" / "groups" → id
+  # ("rooms" / "lecturers" / "groups", id) → przedziały wycięte przez blokady na cały semestr (każdego dnia)
+  block_cuts: dict[tuple[str, str], list[Interval]] = field(default_factory=dict)
 
   def mode_days(self, mode: str) -> list[str]:
     return self.dataset.config.time_grid.days_by_study_mode[mode]
@@ -222,7 +224,7 @@ def build_state(ds: Dataset) -> EnvironmentState:
     dataset=ds, travel=travel_matrix(ds.buildings, ds.config), lecturer_availability=lecturer_av, room_availability=room_av,
     group_availability=group_av,
     rooms_by_type=dict(rooms_by_type), classes=classes, leaf_groups=[g for g in ds.groups if not children[g.id]],
-    ancestors=ancestors, full_semester_blocks=blocks,
+    ancestors=ancestors, full_semester_blocks=blocks, block_cuts=dict(cuts),
   )
   for info in classes.values():
     info.available = [lid for lid in info.eligible if state.can_teach(lid, info)]

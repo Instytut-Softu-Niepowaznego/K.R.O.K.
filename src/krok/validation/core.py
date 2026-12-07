@@ -25,8 +25,13 @@ def _check_rules(plan: Plan, ds: Dataset) -> None:
            if r.kind != ("hard" if r.id in HARD else "soft")]
   if wrong:
     raise ConfigError(f"reguły z rodzajem bez obsługi: {', '.join(wrong)}")
+  # Reguła twarda ma zawsze cel 0 naruszeń (kryteria), inny target dawałby met przy naruszeniach.
+  targeted = [r.id for r in rules if r.kind == "hard" and r.target is not None
+              and [(t.stat, t.max) for t in r.target] != [("total", 0)]]
+  if targeted:
+    raise ConfigError(f"reguły twarde z celem innym niż total = 0: {', '.join(targeted)}")
   days = plan.rules_snapshot.time_grid.days_by_study_mode
-  missing = sorted({p.study_mode for p in ds.programs} - set(days))
+  missing = sorted(m for m in {p.study_mode for p in ds.programs} if not days.get(m))
   if missing:
     raise ConfigError(f"timeGrid.daysByStudyMode nie ma dni dla trybów: {', '.join(missing)}")
 
@@ -34,8 +39,8 @@ def _check_rules(plan: Plan, ds: Dataset) -> None:
 def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanReport:
   """Ocenia plan regułami z `plan.rulesSnapshot`. `baseline` to plan bazowy dla `stabilnosc-planu`.
 
-  Nieznane albo powtórzone `id` reguły, `kind` bez obsługi, tryb studiów bez dni, brak wymaganego parametru
-  albo nieznana statystyka w `target` → ConfigError.
+  Nieznane albo powtórzone `id` reguły, `kind` bez obsługi, cel reguły twardej inny niż 0, tryb studiów bez dni,
+  brak wymaganego parametru albo nieznana statystyka w `target` → ConfigError.
   """
   t0 = perf_counter()
   _check_rules(plan, ds)
