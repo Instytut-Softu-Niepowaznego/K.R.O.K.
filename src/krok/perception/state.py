@@ -49,6 +49,8 @@ class EnvironmentState:
   leaf_groups: list[Group]
   ancestors: dict[str, list[str]]  # grupa → ona sama i jej przodkowie
   full_semester_blocks: dict[str, list[str]]  # "rooms" / "lecturers" / "groups" → id
+  # ("rooms" / "lecturers" / "groups", id) → przedziały wycięte przez blokady na cały semestr (każdego dnia)
+  block_cuts: dict[tuple[str, str], list[Interval]] = field(default_factory=dict)
 
   def mode_days(self, mode: str) -> list[str]:
     return self.dataset.config.time_grid.days_by_study_mode[mode]
@@ -168,7 +170,9 @@ def build_state(ds: Dataset) -> EnvironmentState:
   for e in ds.calendar.exceptions if apply_blocks else []:
     if not isinstance(e, ResourceBlock) or not _is_full_semester(e, ds):
       continue
-    cut = (to_minutes(e.from_time), to_minutes(e.to_time)) if e.from_time else window
+    # Bez godzin blokada obejmuje cały dzień, nie tylko dayStart–dayEnd (walidator #36 sprawdza nią też spotkania
+    # poza godzinami zajęć). Dostępność i tak jest przycięta do okna dnia, więc wynik percepcji się nie zmienia.
+    cut = (to_minutes(e.from_time), to_minutes(e.to_time)) if e.from_time else (0, 24 * 60)
     for key, ids in targets(e.scope).items():
       for i in ids:
         cuts[(key, i)].append(cut)
@@ -222,7 +226,7 @@ def build_state(ds: Dataset) -> EnvironmentState:
     dataset=ds, travel=travel_matrix(ds.buildings, ds.config), lecturer_availability=lecturer_av, room_availability=room_av,
     group_availability=group_av,
     rooms_by_type=dict(rooms_by_type), classes=classes, leaf_groups=[g for g in ds.groups if not children[g.id]],
-    ancestors=ancestors, full_semester_blocks=blocks,
+    ancestors=ancestors, full_semester_blocks=blocks, block_cuts=dict(cuts),
   )
   for info in classes.values():
     info.available = [lid for lid in info.eligible if state.can_teach(lid, info)]

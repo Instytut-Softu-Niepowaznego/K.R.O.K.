@@ -2,8 +2,14 @@ import json
 import re
 from pathlib import Path
 
-from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, Program, Room, RulesSnapshot,
-                        StudyField, Subject, reference_errors)
+import pytest
+from pydantic import ValidationError
+
+from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, PlanReport, Program, Room,
+                        RulesSnapshot, StudyField, Subject, reference_errors)
+from krok.model.config import BreakOverride, Rule
+from krok.model.calendar import ResourceBlock
+from krok.model.events import RoomUnavailablePayload
 from krok.generator import generate, load_preset
 
 DOCS = Path(__file__).parent.parent / "docs" / "etap1"
@@ -37,10 +43,23 @@ def test_doc_examples_match_model():
   parsed = Plan.model_validate({**plan, "rulesSnapshot": snapshot})
   assert Plan.model_validate_json(parsed.model_dump_json()) == parsed
 
+  # Wartości, które inaczej cicho nic by nie robiły albo wywracały percepcję, odpadają już przy wczytaniu.
+  rule = {"id": "max-jednostek-dziennie", "kind": "hard"}
+  period = {"from": "2026-10-01", "to": "2026-10-02", "fromTime": "22:00", "toTime": "06:00"}
+  for cls, data in [(Rule, {**rule, "params": {"maxUnits": "8"}}), (Rule, rule),
+                    (Rule, {"id": "najdluzsze-okienko", "kind": "soft", "params": {"maxGapMinutes": float("inf")}}),
+                    (ResourceBlock, {"id": "b", "type": "resourceBlock", **period}),
+                    (RoomUnavailablePayload, {"roomId": "P1-102", **period}),
+                    (BreakOverride, {"from": "12:00", "to": "12:00"})]:
+    with pytest.raises(ValidationError):
+      cls.model_validate(data)
+
 
 def test_criteria_config_matches_model():
-  """Pełna lista reguł z kryteriów (#3) przechodzi walidację i jest tą samą listą co w bazowym config.json."""
-  crit = doc_examples("kryteria.md")[0]
+  """Pełna lista reguł z kryteriów (#3) przechodzi walidację i jest tą samą listą co w bazowym config.json.
+  Przykład raportu z kryteriów pasuje do modelu raportu walidatora (#36)."""
+  crit, report = doc_examples("kryteria.md")
+  PlanReport.model_validate(report)
   cfg = Config.model_validate({"timeGrid": doc_examples()[1]["timeGrid"], "roomTypes": ["lab-it"], **crit})
   base = json.loads((Path(__file__).parent.parent / "src/krok/data/wj/config.json").read_text(encoding="utf-8"))
   assert Config.model_validate(base).rules == cfg.rules
@@ -48,7 +67,7 @@ def test_criteria_config_matches_model():
 
 
 def test_reference_errors_finds_broken_references():
-  """`reference_errors` zgłasza wiszące odwołania, duplikaty id, cykl grup i błędne pule prowadzących."""
+  """`reference_errors` zgłasza wiszące odwołania, duplikaty id, cykl grup, błędne pule prowadzących i tryb bez dni."""
   ds = generate(load_preset("mini")).dataset
   ds.classes[0].group_id = "NIE-MA"
   ds.rooms.append(ds.rooms[0])
@@ -60,6 +79,7 @@ def test_reference_errors_finds_broken_references():
   pinned = next(c for c in ds.classes if c.subject_id == subject.id)
   subject.lecturer_pools = {"P": [outsider.id, "P-9999"], pinned.form: [insider.id]}
   pinned.lecturer_id = outsider.id
+  ds.config.time_grid.days_by_study_mode["full-time"] = []
 
   errors = "\n".join(reference_errors(ds))
   assert "nieznane groupId NIE-MA" in errors
@@ -68,3 +88,4 @@ def test_reference_errors_finds_broken_references():
   assert f"{outsider.id} nie ma kompetencji {subject.competence}" in errors
   assert "nieznane lecturerId P-9999" in errors
   assert f"lecturerId {outsider.id} spoza puli {subject.id}/{pinned.form}" in errors
+  assert "config: tryb full-time nie ma dni w timeGrid.daysByStudyMode" in errors

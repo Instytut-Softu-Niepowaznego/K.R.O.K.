@@ -9,6 +9,7 @@ from .config import Breaks, BreakOverride, Config, Rule, Target, TimeGrid
 from .dataset import FILES, Dataset, DatasetError, dataset_from_files, dump_json, load_dataset, read_files, reference_errors, save_dataset
 from .events import EVENT_TYPES, Event, dump_event, parse_event
 from .plan import Assignment, Plan, RulesSnapshot, SoftMetrics
+from .report import Performance, PlanReport, RuleMetric, Violation
 from .resources import Availability, Building, Lecturer, Room
 from .structure import Faculty, Group, Program, StudyField
 from .teaching import Class, Subject
@@ -20,6 +21,7 @@ __all__ = [
   "FILES", "Dataset", "DatasetError", "dataset_from_files", "dump_json", "load_dataset", "read_files", "reference_errors", "save_dataset",
   "EVENT_TYPES", "Event", "dump_event", "parse_event",
   "Assignment", "Plan", "RulesSnapshot", "SoftMetrics",
+  "Performance", "PlanReport", "RuleMetric", "Violation",
   "Availability", "Building", "Lecturer", "Room",
   "Faculty", "Group", "Program", "StudyField",
   "Class", "Subject",

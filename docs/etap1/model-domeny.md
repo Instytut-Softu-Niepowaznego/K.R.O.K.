@@ -19,7 +19,7 @@ Modelujemy jeden wydział: Wydział Informatyki (WJ) Politechniki Opolskiej, bud
 - Długość zajęć podawana w **jednostkach** (45 min). Godziny startu i przerwy są w formacie `HH:MM` i w minutach.
 - Wszystkie reguły, które mogą się zmienić (godziny, przerwy, dni, prędkość przejścia), siedzą w konfiguracji, nie w kodzie.
 - Implementacja modelu to pydantic w `src/krok/model/` (pola w Pythonie w `snake_case`, w JSON w `camelCase`). Zmiana modelu = zmiana tego dokumentu i `src/krok/model/` w tym samym PR. `tests/test_model.py` sprawdza, że przykłady JSON z tego dokumentu przechodzą walidację.
-- Obecny kod (`src/krok/harness/plan.py`, `validate_plan`) i dane w `src/krok/data/*.json` używają starego modelu i nie realizują tej specyfikacji, np. nie sprawdzają kolizji w hierarchii grup. Ta specyfikacja obowiązuje dla nowego kodu.
+- Walidator planu na tym modelu jest w `src/krok/validation/` ([opis](../etap3/walidator.md), #36). Prototyp agenta (`src/krok/harness/plan.py`, narzędzie `validate_plan`) nadal używa starego modelu, dopóki nowy walidator nie zostanie podpięty jako narzędzie agenta (#13). Ta specyfikacja obowiązuje dla nowego kodu.
 
 ## Zasady układania
 
@@ -128,6 +128,7 @@ Typy wyjątków:
 | `dayOverride` | W danym dniu obowiązuje plan innego dnia tygodnia (i opcjonalnie innej parzystości). |
 | `resourceBlock` | Niedostępność konkretnej sali, prowadzącego lub grupy w danym okresie. |
 
+- `fromTime`/`toTime` podaje się razem i `fromTime` musi być przed `toTime` (tak samo `from`–`to` w `breaks.overrides` i w zdarzeniach). Blokadę przez północ zapisuje się jako dwie.
 - `scope` opcjonalne. Brak = wszystkie dane. Można zawęzić do `facultyIds`, `groupIds` (z potomkami), `roomIds`, `lecturerIds`.
 - `partTimeSessions`: zjazdy studiów zaocznych, domyślnie co 2 tygodnie. Układamy jeden powtarzalny weekend, a kalendarz nakłada go na daty zjazdów. Różne zajęcia na różnych zjazdach na razie pomijamy.
 - `weekParityOverrides`: ręczne ustawienie parzystości tygodnia albo `null`, żeby tydzień nie liczył się do naprzemienności A/B.

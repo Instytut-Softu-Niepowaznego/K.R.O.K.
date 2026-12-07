@@ -32,7 +32,7 @@ class Assignment(Model):
   Model nie odrzuca złego formatu ani powtórzeń `id`: zgłasza je walidator jako naruszenie `spojnosc-planu`.
   """
 
-  id: Id
+  id: str
   class_id: Id
   group_id: Id
   lecturer_id: Id

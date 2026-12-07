@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, NaiveDatetime, TypeAdapter, model_validator
 
-from .base import Id, Model, Time
+from .base import Id, Model, Time, to_minutes
 from .calendar import CalendarException
 from .resources import Availability
 from .structure import Group
@@ -19,11 +19,13 @@ from .teaching import Class, Subject
 
 
 def _check_period(p):
-  """Wspólna walidacja okresu: from ≤ to, fromTime i toTime razem."""
+  """Wspólna walidacja okresu: from ≤ to, fromTime i toTime razem, fromTime < toTime."""
   if p.from_ > p.to:
     raise ValueError("from po to")
   if (getattr(p, "from_time", None) is None) != (getattr(p, "to_time", None) is None):
     raise ValueError("fromTime i toTime podaje się razem")
+  if getattr(p, "from_time", None) is not None and to_minutes(p.from_time) >= to_minutes(p.to_time):
+    raise ValueError("fromTime musi być przed toTime (blokadę przez północ zapisuje się jako dwie)")
   return p
 
 

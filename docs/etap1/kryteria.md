@@ -4,7 +4,7 @@
 
 ## Zasady
 
-- **Kryterium = reguła w konfiguracji.** Każda reguła ma `id`, `kind` (`hard` lub `soft`), `enabled`, opcjonalne `params`, dla miękkich `weight` i opcjonalny `target`. Format jest opisany w [modelu domeny](model-domeny.md#zasady-układania).
+- **Kryterium = reguła w konfiguracji.** Każda reguła ma `id`, `kind` (`hard` lub `soft`), `enabled`, opcjonalne `params`, dla miękkich `weight` i opcjonalny `target`. Format jest opisany w [modelu domeny](model-domeny.md#zasady-układania). Wymagane `params` (kolumna `params` w tabelach niżej) i ich typy sprawdza model przy wczytaniu konfiguracji (`RULE_PARAMS` w `src/krok/model/config.py`), także dla wyłączonych reguł.
 - **Plan poprawny** to plan bez żadnego naruszenia włączonej reguły twardej. Solver może zwrócić plan częściowy (np. gdy dla zajęć nie ma sali), ale walidacja oznacza go wtedy jako niepoprawny, a raport wskazuje naruszenia.
 - **Jakość planu** to wartości reguł miękkich. Solver minimalizuje sumę `weight × wartość` po włączonych regułach miękkich.
 - **Mierzy kod, nie model.** Wszystkie wartości liczy walidator z planu, danych i `rulesSnapshot`, niezależnie od solvera. Dzięki temu da się porównać plany ułożone przy różnych zasadach.
@@ -123,7 +123,7 @@ Pełna lista z wartościami początkowymi. Wartości `timeGrid`, `walkingSpeedKm
 
 - `id` jest jednocześnie rodzajem reguły: walidator i solver mają obsługę dla każdego `id`. Nieznane `id` to błąd konfiguracji, a nie cicho pomijana reguła.
 - `enabled: false` wyłącza regułę w walidatorze i w solverze. Plan ułożony z wyłączoną regułą twardą raport oznacza ostrzeżeniem, bo może łamać podstawowe założenia (np. kolizje).
-- Zmiana `kind` (np. `pojemnosc-sali` jako miękka z karą za przepełnienie) wymaga, żeby reguła miała obsługę w obu postaciach. Na start (#17) reguły z sekcji twardych są tylko twarde, a miękkie tylko miękkie. Walidator liczy wartość każdej reguły niezależnie od `kind`, więc raport zawsze ją pokazuje.
+- Zmiana `kind` (np. `pojemnosc-sali` jako miękka z karą za przepełnienie) wymaga, żeby reguła miała obsługę w obu postaciach. Na start (#17) reguły z sekcji twardych są tylko twarde, a miękkie tylko miękkie, więc inny `kind` w konfiguracji to błąd konfiguracji (`ConfigError` walidatora, #36), a nie cicho zmieniona ocena planu.
 - Zmiana wag, parametrów, wartości docelowych i włączenia nie wymaga zmian w kodzie. Plan zapisuje je w `rulesSnapshot`.
 
 ## Metryki wydajności
@@ -160,7 +160,7 @@ Mierzymy na presetach generatora (#7) z ustalonym ziarnem, na tej samej maszynie
 
 ## Jak liczymy: walidator
 
-Punktem wyjścia jest obecny `validate` w `src/krok/harness/plan.py` (narzędzie `validate_plan`). Działa na starym modelu (sloty 1 h, nazwy zamiast `id`), więc nowy walidator powstaje na modelu z #1.
+Walidator jest w `src/krok/validation/` ([opis](../etap3/walidator.md), #36) i ma kształt opisany niżej. Zastępuje `validate` z prototypu (`src/krok/harness/plan.py`, narzędzie `validate_plan`), który działa na starym modelu (sloty 1 h, nazwy zamiast `id`). Tabela pokazuje, czego brakowało w prototypie.
 
 | Reguła | Obecny `validate` | Brakuje |
 |---|---|---|
@@ -205,4 +205,5 @@ Raport z [modelu domeny](model-domeny.md#raport) rozszerzamy o listę metryk i w
 
 - `valid` = brak naruszeń włączonych reguł twardych.
 - `metrics` ma wpis dla każdej włączonej reguły. `value` i `stats` dotyczą gorszego z tygodni A i B, a `byWeek` z wartościami obu tygodni pojawia się, gdy plan ma tygodnie A/B.
-- `target` jest kopią z `rulesSnapshot`, a `met` mówi, czy reguła spełnia wszystkie jego warunki.
+- `target` jest kopią z `rulesSnapshot`, a `met` mówi, czy reguła spełnia wszystkie jego warunki w każdym tygodniu (przy tygodniach A/B oba muszą je spełniać).
+- `warnings` (lista tekstów) zgłasza m.in. wyłączone reguły twarde.
