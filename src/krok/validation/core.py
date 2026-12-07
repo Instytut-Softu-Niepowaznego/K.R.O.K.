@@ -15,7 +15,7 @@ from .soft import SOFT, STATS
 RULE_IDS = [*HARD, *SOFT]
 
 _COUNT = TypeAdapter(Annotated[int, Field(ge=0, strict=True)])
-_MINUTES = TypeAdapter(Annotated[float, Field(ge=0, strict=True)])
+_MINUTES = TypeAdapter(Annotated[float, Field(ge=0, strict=True, allow_inf_nan=False)])
 # Wymagane parametry reguł i ich typy (docs/etap1/kryteria.md). Sprawdzane także dla wyłączonych reguł.
 PARAMS = {
   "max-jednostek-dziennie": {"maxUnits": _COUNT},

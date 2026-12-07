@@ -1,6 +1,6 @@
 # Walidator planu (#36)
 
-Walidator ocenia gotowy plan regułami z `config.json` i daje raport z [kryteriów](../etap1/kryteria.md#raport): wartość każdej włączonej reguły, statystyki, spełnienie wartości docelowej i listę naruszeń. Ta sama baza reguł ma oceniać plany z solvera (#17) i z puli wariantów (#37), a wektor reguł miękkich jest wejściem uczenia wag (#38). Agent nadal używa prototypu (`validate_plan` w `src/krok/harness/plan.py`): podpięcie tego walidatora jako narzędzia agenta to #13.
+Walidator ocenia gotowy plan regułami z `config.json` i daje raport z [kryteriów](../etap1/kryteria.md#raport): wartość każdej włączonej reguły, statystyki, spełnienie wartości docelowej i listę naruszeń. Ta sama baza reguł ma oceniać plany z solvera (#17) i z puli wariantów (#37), a wektor reguł miękkich jest wejściem uczenia wag (#38). Agent nadal używa prototypu (`validate_plan` w `src/krok/harness/plan.py`), który według #13 zostaje do #17. Przejście agenta na ten walidator nie ma jeszcze osobnego zadania.
 
 ```python
 from krok.validation import validate, soft_metrics

@@ -180,6 +180,8 @@ def test_every_injected_violation_is_detected(mini):
                                           from_=ds.calendar.semester_start, to=ds.calendar.semester_end,
                                           from_time=grid.day_start, to_time=grid.day_end)]
   assert not [v for v in validate(plan, ds).violations if v.rule_id == "blokady-zasobow" and late.id in v.assignment_ids]
+  ds.calendar.exceptions[0].from_time, ds.calendar.exceptions[0].to_time = "21:00", "22:00"
+  assert [v for v in validate(plan, ds).violations if v.rule_id == "blokady-zasobow" and late.id in v.assignment_ids]
 
   # Dzień spotkania sprawdza się trybem grupy zajęć także przy wiszącym groupId.
   sunday = plan0.model_copy(deep=True)
@@ -263,6 +265,7 @@ def test_rules_are_data(mini, monkeypatch):
     (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.update({"full-time": []}), "nie ma dni dla trybów: full-time"),
     (lambda p: setattr(rule_of(p, "kolizja-grup"), "target", []), "celem innym niż total = 0: kolizja-grup"),
     (lambda p: rule_of(p, "max-jednostek-dziennie").params.update(maxUnits="8"), "niepoprawny parametr maxUnits='8'"),
+    (lambda p: rule_of(p, "najdluzsze-okienko").params.update(maxGapMinutes=float("inf")), "niepoprawny parametr maxGapMinutes"),
     (lambda p: (setattr(rule_of(p, "max-jednostek-dziennie"), "enabled", False),
                 rule_of(p, "max-jednostek-dziennie").params.clear()), "brak parametru maxUnits"),
     (lambda p: (setattr(rule_of(p, "okienka-studentow"), "enabled", False),
