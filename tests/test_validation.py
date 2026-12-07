@@ -1,0 +1,212 @@
+import math
+from collections import defaultdict
+
+import pytest
+
+from krok.generator import generate, load_preset
+from krok.model import Assignment, Plan, ResourceBlock, RulesSnapshot, Scope, to_hhmm, to_minutes
+from krok.perception import build_state
+from krok.perception.measures import day_window
+from krok.validation import ConfigError, meeting_end, soft_metrics, validate
+
+
+def greedy_plan(ds) -> Plan:
+  """Poprawny plan bez solvera (zajęcia `every`): pierwsze wolne miejsce dla każdego spotkania.
+
+  Odstęp między spotkaniami tego samego prowadzącego, sali albo planu studenta pokrywa najdłuższe przejście,
+  więc plan spełnia reguły twarde niezależnie od budynków. Prowadzący z puli, dostępny i z zapasem limitu.
+  """
+  state = build_state(ds)
+  grid = ds.config.time_grid
+  day_start, day_end = day_window(grid)
+  gap = grid.breaks.min_between_classes_minutes + math.ceil(max(t for row in state.travel.values() for t in row.values()))
+  max_units = next(r.params["maxUnits"] for r in ds.config.rules if r.id == "max-jednostek-dziennie")
+  leaves = {g.id: [f"G:{leaf.id}" for leaf in state.leaf_groups if g.id in state.ancestors[leaf.id]] for g in ds.groups}
+  left = {lec.id: lec.max_units_weekly for lec in ds.lecturers}
+  size = {g.id: g.size for g in ds.groups}
+  busy = defaultdict(list)  # "L:prowadzący" / "R:sala" / "G:grupa-liść" → [(dzień, start, koniec, jednostki)]
+
+  def free(key, day, start, end):
+    return all(d != day or s >= end + gap or start >= e + gap for d, s, e, _ in busy[key])
+
+  def inside(intervals, start, end):
+    return any(s <= start and end <= e for s, e in intervals)
+
+  def place(c, day, lecturers):
+    units = c.units_per_meeting
+    if any(sum(u for d, *_, u in busy[g] if d == day) + units > max_units for g in leaves[c.group_id]):
+      return None
+    for start in range(day_start, day_end, grid.start_step_minutes):
+      end = meeting_end(grid, start, units)
+      if end > day_end or not all(free(g, day, start, end) for g in leaves[c.group_id]):
+        continue
+      lecs = [lid for lid in lecturers if left[lid] >= units and free(f"L:{lid}", day, start, end)
+              and inside(state.lecturer_availability[lid].get(day, []), start, end)]
+      rooms = [r for r in state.rooms_by_type.get(c.room_type, []) if r.capacity >= size[c.group_id]
+               and free(f"R:{r.id}", day, start, end) and inside(state.room_availability[r.id].get(day, []), start, end)]
+      if lecs and rooms:
+        return day, start, end, max(lecs, key=left.get), rooms[0].id
+
+  out = []
+  # Najpierw zajęcia z najmniejszym wyborem prowadzących. Wszystkie spotkania zajęć prowadzi ta sama osoba.
+  for i, c in enumerate(sorted(ds.classes, key=lambda c: (len(state.classes[c.id].available), c.id))):
+    days = state.mode_days(state.classes[c.id].study_mode)
+    lecturers = state.classes[c.id].available
+    for n in range(1, c.meetings_per_week + 1):
+      found = next(filter(None, (place(c, d, lecturers) for d in days[i % len(days):] + days[:i % len(days)])), None)
+      assert found, f"nie da się umieścić {c.id}"
+      day, start, end, lid, rid = found
+      lecturers = [lid]
+      left[lid] -= c.units_per_meeting
+      for key in [f"L:{lid}", f"R:{rid}", *leaves[c.group_id]]:
+        busy[key].append((day, start, end, c.units_per_meeting))
+      out.append(Assignment(id=f"{c.id}#{n}", class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=rid,
+                            day=day, start=to_hhmm(start), units=c.units_per_meeting, parity=c.parity))
+  return Plan(plan_id="greedy", rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=out)
+
+
+@pytest.fixture(scope="module")
+def mini():
+  # Domyślne ziarno 42 daje mini bez poprawnego planu (P-0003: 14 wymuszonych jednostek przy limicie 13).
+  ds = generate(load_preset("mini"), seed=1).dataset
+  return ds, greedy_plan(ds)
+
+
+def test_valid_plan_has_no_hard_violations_and_full_soft_vector(mini):
+  """Poprawny plan: brak naruszeń, metryka każdej włączonej reguły, wektor wszystkich 7 reguł miękkich."""
+  ds, plan = mini
+  report = validate(plan, ds)
+  assert report.valid, [v.message for v in report.violations]
+  assert [m.rule_id for m in report.metrics] == [r.id for r in plan.rules_snapshot.rules]
+  assert all(m.met for m in report.metrics if m.kind == "hard")
+  vector = soft_metrics(plan, ds)
+  assert set(vector) == {r.id for r in plan.rules_snapshot.rules if r.kind == "soft"} and len(vector) == 7
+  assert report.performance.validate_seconds < 1
+
+
+def _end(ds, a) -> int:
+  return meeting_end(ds.config.time_grid, to_minutes(a.start), a.units)
+
+
+def _hard_cases(ds, plan):
+  """Dla każdej reguły twardej: zmiana danych lub planu, która ją łamie."""
+  kind = {g.id: g.kind for g in ds.groups}
+  lab = [a for a in plan.assignments if kind[a.group_id] == "lab"]
+  x, sibling = lab[0], next(a for a in lab if a.group_id != lab[0].group_id)
+  lecture = next(a for a in plan.assignments if kind[a.group_id] == "lecture")  # przodek każdej grupy lab
+  rooms = {r.id: r for r in ds.rooms}
+  subject = {c.id: c.subject_id for c in ds.classes}
+  competence = {s.id: s.competence for s in ds.subjects}
+  state = build_state(ds)
+
+  def at(a, day, start):
+    a.day, a.start = day, to_hhmm(start)
+
+  def after_lecture_in_other_building(ds, p):
+    far = next(r for r in ds.rooms if r.type == rooms[x.room_id].type and r.capacity >= rooms[x.room_id].capacity
+               and state.travel[r.building_id][rooms[lecture.room_id].building_id] > 0)
+    at(x, lecture.day, _end(ds, lecture) + ds.config.time_grid.breaks.min_between_classes_minutes)
+    x.room_id = far.id
+
+  def block_room(ds, p):
+    ds.calendar.exceptions.append(ResourceBlock(id="test", type="resourceBlock", from_=ds.calendar.semester_start,
+                                                to=ds.calendar.semester_end, scope=Scope(room_ids=[x.room_id])))
+
+  return {
+    "spojnosc-planu": lambda ds, p: setattr(x, "id", "bez-numeru"),
+    "kolizja-grup": lambda ds, p: at(x, lecture.day, to_minutes(lecture.start)),
+    "kolizja-prowadzacych": lambda ds, p: (at(sibling, x.day, to_minutes(x.start)),
+                                           setattr(sibling, "lecturer_id", x.lecturer_id)),
+    "kolizja-sal": lambda ds, p: (at(sibling, x.day, to_minutes(x.start)), setattr(sibling, "room_id", x.room_id)),
+    "przerwa-miedzy-zajeciami": lambda ds, p: at(x, lecture.day, _end(ds, lecture)),
+    "czas-przejscia": after_lecture_in_other_building,
+    "typ-sali": lambda ds, p: setattr(x, "room_id", next(r.id for r in ds.rooms if r.type != rooms[x.room_id].type)),
+    "pojemnosc-sali": lambda ds, p: setattr(next(g for g in ds.groups if g.id == x.group_id), "size", 10_000),
+    "kompetencja-prowadzacego": lambda ds, p: setattr(x, "lecturer_id", next(
+      lec.id for lec in ds.lecturers if competence[subject[x.class_id]] not in lec.competences)),
+    "dostepnosc-prowadzacego": lambda ds, p: setattr(lecturers_of(ds)[x.lecturer_id], "availability", []),
+    "blokady-zasobow": block_room,
+    "limit-godzin-prowadzacego": lambda ds, p: setattr(lecturers_of(ds)[x.lecturer_id], "max_units_weekly", 0),
+    "komplet-godzin": lambda ds, p: p.assignments.remove(x),
+    "godziny-dnia": lambda ds, p: setattr(x, "start", "07:31"),
+    "max-jednostek-dziennie": lambda ds, p: next(r for r in p.rules_snapshot.rules
+                                                 if r.id == "max-jednostek-dziennie").params.update(maxUnits=1),
+  }
+
+
+def lecturers_of(ds):
+  """Prowadzący po id, żeby zmieniać ich w kopii danych."""
+  return {lec.id: lec for lec in ds.lecturers}
+
+
+def test_every_injected_violation_is_detected(mini):
+  """Każda reguła twarda wykrywa wstrzyknięte naruszenie, a reguły miękkie dają wartości policzone ręcznie."""
+  ds0, plan0 = mini
+  cases = _hard_cases(ds0, plan0)
+  assert set(cases) == {r.id for r in plan0.rules_snapshot.rules if r.kind == "hard"}
+  for rule_id in cases:
+    ds, plan = ds0.model_copy(deep=True), plan0.model_copy(deep=True)
+    fresh = _hard_cases(ds, plan)  # te same przydziały, ale w kopiach
+    fresh[rule_id](ds, plan)
+    report = validate(plan, ds)
+    found = [v for v in report.violations if v.rule_id == rule_id]
+    assert not report.valid and found, f"{rule_id} nie wykryła naruszenia"
+    assert next(m for m in report.metrics if m.rule_id == rule_id).value == len(found)
+
+  # Reguły miękkie na planie z dwóch wykładów dla całego rocznika: każda z 4 grup-liści widzi oba.
+  kind = {g.id: g.kind for g in ds0.groups}
+  x, y = [a.model_copy() for a in plan0.assignments if kind[a.group_id] == "lecture"][:2]
+  near = {r.building_id: r.id for r in ds0.rooms if r.type == "lecture-hall"}
+  b1, b2 = sorted(near)[:2]
+  x.day = y.day = "Pn"
+  x.start, x.room_id, y.room_id, y.lecturer_id = "08:00", near[b1], near[b2], x.lecturer_id
+  y.start = to_hhmm(_end(ds0, x) + 200)
+  plan = plan0.model_copy(update={"assignments": [x, y]})
+  leaves = 4
+  v = soft_metrics(plan, ds0)
+  assert v["okienka-studentow"] == leaves * 200
+  assert v["najdluzsze-okienko"] == leaves
+  assert v["przejscia-miedzy-budynkami"] == leaves + 1  # 4 plany studentów + prowadzący
+  assert v["rownomierny-rozklad"] == leaves * (x.units + y.units)
+  assert v["pozne-zajecia"] == max(0, _end(ds0, y) - to_minutes("18:00"))
+  late = plan.model_copy(deep=True)
+  late.assignments[1].start = "18:30"
+  assert soft_metrics(late, ds0)["pozne-zajecia"] == _end(ds0, late.assignments[1]) - to_minutes("18:30")
+  assert soft_metrics(late, ds0, baseline=plan)["stabilnosc-planu"] == 1
+
+  # Tydzień B ma okienko, tydzień A nie: wartość to gorszy tydzień, raport podaje oba.
+  ab = plan.model_copy(deep=True)
+  ab.assignments[1].parity = "B"
+  metric = next(m for m in validate(ab, ds0).metrics if m.rule_id == "okienka-studentow")
+  assert metric.value == leaves * 200 and metric.by_week["A"]["total"] == 0 and metric.by_week["B"]["total"] == 800
+
+
+def test_rules_are_data(mini):
+  """Wyłączenie reguły, zmiana parametru i nieznana reguła działają przez rulesSnapshot, bez zmian w kodzie."""
+  ds, plan = mini
+  broken = plan.model_copy(deep=True)
+  a, b = broken.assignments[:2]
+  b.day, b.start, b.room_id = a.day, a.start, a.room_id  # kolizja sal
+
+  off = broken.model_copy(deep=True)
+  next(r for r in off.rules_snapshot.rules if r.id == "kolizja-sal").enabled = False
+  report = validate(off, ds)
+  assert "kolizja-sal" not in {m.rule_id for m in report.metrics} | {v.rule_id for v in report.violations}
+  assert any("kolizja-sal" in w for w in report.warnings)
+  assert any(v.rule_id == "kolizja-sal" for v in validate(broken, ds).violations)
+
+  # Zasady planu, a nie bieżącej konfiguracji: zmiana config.json nie zmienia oceny zapisanego planu.
+  changed = ds.model_copy(deep=True)
+  next(r for r in changed.config.rules if r.id == "max-jednostek-dziennie").params["maxUnits"] = 1
+  assert validate(plan, changed).valid
+
+  target = plan.model_copy(deep=True)
+  next(r for r in target.rules_snapshot.rules if r.id == "okienka-studentow").target[0].max = -1
+  assert not next(m for m in validate(target, ds).metrics if m.rule_id == "okienka-studentow").met
+
+  for bad, message in [("nie-ma-takiej", "nieznane reguły"), ("max-jednostek-dziennie", "brak parametru maxUnits")]:
+    p = plan.model_copy(deep=True)
+    rule = next(r for r in p.rules_snapshot.rules if r.id == "max-jednostek-dziennie")
+    rule.id, rule.params = bad, {}
+    with pytest.raises(ConfigError, match=message):
+      validate(p, ds)

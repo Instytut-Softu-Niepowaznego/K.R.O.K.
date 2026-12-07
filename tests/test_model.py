@@ -2,8 +2,8 @@ import json
 import re
 from pathlib import Path
 
-from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, Program, Room, RulesSnapshot,
-                        StudyField, Subject, reference_errors)
+from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, PlanReport, Program, Room,
+                        RulesSnapshot, StudyField, Subject, reference_errors)
 from krok.generator import generate, load_preset
 
 DOCS = Path(__file__).parent.parent / "docs" / "etap1"
@@ -39,8 +39,10 @@ def test_doc_examples_match_model():
 
 
 def test_criteria_config_matches_model():
-  """Pełna lista reguł z kryteriów (#3) przechodzi walidację i jest tą samą listą co w bazowym config.json."""
-  crit = doc_examples("kryteria.md")[0]
+  """Pełna lista reguł z kryteriów (#3) przechodzi walidację i jest tą samą listą co w bazowym config.json.
+  Przykład raportu z kryteriów pasuje do modelu raportu walidatora (#36)."""
+  crit, report = doc_examples("kryteria.md")
+  PlanReport.model_validate(report)
   cfg = Config.model_validate({"timeGrid": doc_examples()[1]["timeGrid"], "roomTypes": ["lab-it"], **crit})
   base = json.loads((Path(__file__).parent.parent / "src/krok/data/wj/config.json").read_text(encoding="utf-8"))
   assert Config.model_validate(base).rules == cfg.rules

@@ -1,0 +1,56 @@
+"""Walidator planu: rejestr reguł po `rule.id` i raport (docs/etap1/kryteria.md, „Jak liczymy: walidator”)."""
+
+from time import perf_counter
+
+from krok.model import Dataset, Performance, Plan, PlanReport, RuleMetric, SoftMetrics, Target
+
+from .context import ConfigError, build_context
+from .hard import HARD
+from .soft import SOFT
+
+RULE_IDS = [*HARD, *SOFT]
+
+
+def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanReport:
+  """Ocenia plan regułami z `plan.rulesSnapshot`. `baseline` to plan bazowy dla `stabilnosc-planu`.
+
+  Nieznane `id` reguły, brak wymaganego parametru albo nieznana statystyka w `target` → ConfigError.
+  """
+  t0 = perf_counter()
+  rules = plan.rules_snapshot.rules
+  unknown = [r.id for r in rules if r.id not in HARD and r.id not in SOFT]
+  if unknown:
+    raise ConfigError(f"nieznane reguły: {', '.join(unknown)}")
+  ctx = build_context(plan, ds, baseline)
+
+  metrics, violations, warnings = [], [], []
+  for rule in rules:
+    if not rule.enabled:
+      if rule.kind == "hard":
+        warnings.append(f"reguła twarda {rule.id} jest wyłączona: plan może łamać podstawowe założenia")
+      continue
+    by_week = None
+    if rule.id in HARD:
+      found = HARD[rule.id](ctx, rule)
+      violations += found
+      stats, unit = {"total": float(len(found))}, "naruszenia"
+    else:
+      fn, unit = SOFT[rule.id]
+      weeks = fn(ctx, rule)
+      stats = max(weeks.values(), key=lambda s: s["total"])  # gorszy tydzień; przy remisie A
+      by_week = weeks if len(weeks) > 1 else None
+    target = rule.target if rule.target is not None else [Target(stat="total", max=0)] if rule.kind == "hard" else []
+    missing = [t.stat for t in target if t.stat not in stats]
+    if missing:
+      raise ConfigError(f"reguła {rule.id}: nieznana statystyka w target: {', '.join(missing)} (są: {', '.join(stats)})")
+    metrics.append(RuleMetric(rule_id=rule.id, kind=rule.kind, value=stats["total"], unit=unit, stats=stats,
+                              by_week=by_week, target=target, met=all(stats[t.stat] <= t.max for t in target)))
+
+  return PlanReport(plan_id=plan.plan_id, valid=not any(v.kind == "hard" for v in violations), metrics=metrics,
+                    performance=Performance(validate_seconds=round(perf_counter() - t0, 4)), violations=violations,
+                    warnings=warnings)
+
+
+def soft_metrics(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> SoftMetrics:
+  """Wektor wartości włączonych reguł miękkich (klucz = `rule.id`): wejście uczenia wag (#38) i puli planów (#37)."""
+  return {m.rule_id: m.value for m in validate(plan, ds, baseline).metrics if m.kind == "soft"}

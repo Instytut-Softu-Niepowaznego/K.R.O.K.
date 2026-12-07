@@ -160,7 +160,7 @@ Mierzymy na presetach generatora (#7) z ustalonym ziarnem, na tej samej maszynie
 
 ## Jak liczymy: walidator
 
-Punktem wyjścia jest obecny `validate` w `src/krok/harness/plan.py` (narzędzie `validate_plan`). Działa na starym modelu (sloty 1 h, nazwy zamiast `id`), więc nowy walidator powstaje na modelu z #1.
+Walidator jest w `src/krok/validation/` ([opis](../etap3/walidator.md), #36) i ma kształt opisany niżej. Zastępuje `validate` z prototypu (`src/krok/harness/plan.py`, narzędzie `validate_plan`), który działa na starym modelu (sloty 1 h, nazwy zamiast `id`). Tabela pokazuje, czego brakowało w prototypie.
 
 | Reguła | Obecny `validate` | Brakuje |
 |---|---|---|
@@ -206,3 +206,4 @@ Raport z [modelu domeny](model-domeny.md#raport) rozszerzamy o listę metryk i w
 - `valid` = brak naruszeń włączonych reguł twardych.
 - `metrics` ma wpis dla każdej włączonej reguły. `value` i `stats` dotyczą gorszego z tygodni A i B, a `byWeek` z wartościami obu tygodni pojawia się, gdy plan ma tygodnie A/B.
 - `target` jest kopią z `rulesSnapshot`, a `met` mówi, czy reguła spełnia wszystkie jego warunki.
+- `warnings` (lista tekstów) zgłasza m.in. wyłączone reguły twarde.
