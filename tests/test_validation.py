@@ -1,69 +1,21 @@
-import math
-from collections import defaultdict
+import random
 
 import pytest
 
 from krok.generator import generate, load_preset
-from krok.model import Assignment, Plan, ResourceBlock, RulesSnapshot, Scope, Target, to_hhmm, to_minutes
+from krok.model import Plan, ResourceBlock, Scope, Target, to_hhmm, to_minutes
 from krok.perception import build_state
-from krok.perception.measures import day_window
+from krok.pool import build_plan
 from krok.validation import ConfigError, meeting_end, soft_metrics, validate
 from krok.validation.soft import SOFT, STATS
 
 
 def greedy_plan(ds) -> Plan:
-  """Poprawny plan bez solvera (zajęcia `every`): pierwsze wolne miejsce dla każdego spotkania.
+  """Poprawny plan bez solvera: zajęcia jak najwcześniej i blisko siebie (jak strategia zwarty-rano), stały seed.
 
-  Odstęp między spotkaniami tego samego prowadzącego, sali albo planu studenta pokrywa najdłuższe przejście,
-  więc plan spełnia reguły twarde niezależnie od budynków. Prowadzący z puli, dostępny i z zapasem limitu.
-  """
-  state = build_state(ds)
-  grid = ds.config.time_grid
-  day_start, day_end = day_window(grid)
-  gap = grid.breaks.min_between_classes_minutes + math.ceil(max(t for row in state.travel.values() for t in row.values()))
-  max_units = next(r.params["maxUnits"] for r in ds.config.rules if r.id == "max-jednostek-dziennie")
-  leaves = {g.id: [f"G:{leaf.id}" for leaf in state.leaf_groups if g.id in state.ancestors[leaf.id]] for g in ds.groups}
-  left = {lec.id: lec.max_units_weekly for lec in ds.lecturers}
-  size = {g.id: g.size for g in ds.groups}
-  busy = defaultdict(list)  # "L:prowadzący" / "R:sala" / "G:grupa-liść" → [(dzień, start, koniec, jednostki)]
-
-  def free(key, day, start, end):
-    return all(d != day or s >= end + gap or start >= e + gap for d, s, e, _ in busy[key])
-
-  def inside(intervals, start, end):
-    return any(s <= start and end <= e for s, e in intervals)
-
-  def place(c, day, lecturers):
-    units = c.units_per_meeting
-    if any(sum(u for d, *_, u in busy[g] if d == day) + units > max_units for g in leaves[c.group_id]):
-      return None
-    for start in range(day_start, day_end, grid.start_step_minutes):
-      end = meeting_end(grid, start, units)
-      if end > day_end or not all(free(g, day, start, end) for g in leaves[c.group_id]):
-        continue
-      lecs = [lid for lid in lecturers if left[lid] >= units and free(f"L:{lid}", day, start, end)
-              and inside(state.lecturer_availability[lid].get(day, []), start, end)]
-      rooms = [r for r in state.rooms_by_type.get(c.room_type, []) if r.capacity >= size[c.group_id]
-               and free(f"R:{r.id}", day, start, end) and inside(state.room_availability[r.id].get(day, []), start, end)]
-      if lecs and rooms:
-        return day, start, end, max(lecs, key=left.get), rooms[0].id
-
-  out = []
-  # Najpierw zajęcia z najmniejszym wyborem prowadzących. Wszystkie spotkania zajęć prowadzi ta sama osoba.
-  for i, c in enumerate(sorted(ds.classes, key=lambda c: (len(state.classes[c.id].available), c.id))):
-    days = state.mode_days(state.classes[c.id].study_mode)
-    lecturers = state.classes[c.id].available
-    for n in range(1, c.meetings_per_week + 1):
-      found = next(filter(None, (place(c, d, lecturers) for d in days[i % len(days):] + days[:i % len(days)])), None)
-      assert found, f"nie da się umieścić {c.id}"
-      day, start, end, lid, rid = found
-      lecturers = [lid]
-      left[lid] -= c.units_per_meeting
-      for key in [f"L:{lid}", f"R:{rid}", *leaves[c.group_id]]:
-        busy[key].append((day, start, end, c.units_per_meeting))
-      out.append(Assignment(id=f"{c.id}#{n}", class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=rid,
-                            day=day, start=to_hhmm(start), units=c.units_per_meeting, parity=c.parity))
-  return Plan(plan_id="greedy", rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=out)
+  `build_plan` rzuca PlacementError z id zajęć, których nie da się umieścić."""
+  weights = {"early": 1.0, "late": 5.0, "gap": 1.0, "moves": 1.0, "away": 0.0, "load": 0.0}
+  return build_plan(ds, build_state(ds), weights, random.Random(0), "greedy", noise=0.0)
 
 
 @pytest.fixture(scope="module")

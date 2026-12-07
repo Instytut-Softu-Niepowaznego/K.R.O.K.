@@ -21,6 +21,7 @@ krok-db = "krok.db.cli:main"
 krok-events = "krok.events.cli:main"
 krok-env = "krok.perception.cli:main"
 krok-quality = "krok.perception.quality_cli:main"
+krok-pool = "krok.pool.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14.0"]
