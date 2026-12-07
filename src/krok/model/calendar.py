@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .base import Day, Id, Model, Time, WeekParity
+from .base import Day, Id, Model, Time, WeekParity, to_minutes
 
 
 class Scope(Model):
@@ -30,6 +30,8 @@ class _RangeException(Model):
       raise ValueError(f"{self.id}: from po to")
     if (self.from_time is None) != (self.to_time is None):
       raise ValueError(f"{self.id}: fromTime i toTime podaje się razem")
+    if self.from_time is not None and to_minutes(self.from_time) >= to_minutes(self.to_time):
+      raise ValueError(f"{self.id}: fromTime musi być przed toTime (blokadę przez północ zapisuje się jako dwie)")
     return self
 
 

@@ -2,8 +2,14 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, PlanReport, Program, Room,
                         RulesSnapshot, StudyField, Subject, reference_errors)
+from krok.model.config import BreakOverride, Rule
+from krok.model.calendar import ResourceBlock
+from krok.model.events import RoomUnavailablePayload
 from krok.generator import generate, load_preset
 
 DOCS = Path(__file__).parent.parent / "docs" / "etap1"
@@ -36,6 +42,17 @@ def test_doc_examples_match_model():
   assert set(plan["rulesSnapshot"]) == set(snapshot)
   parsed = Plan.model_validate({**plan, "rulesSnapshot": snapshot})
   assert Plan.model_validate_json(parsed.model_dump_json()) == parsed
+
+  # Wartości, które inaczej cicho nic by nie robiły albo wywracały percepcję, odpadają już przy wczytaniu.
+  rule = {"id": "max-jednostek-dziennie", "kind": "hard"}
+  period = {"from": "2026-10-01", "to": "2026-10-02", "fromTime": "22:00", "toTime": "06:00"}
+  for cls, data in [(Rule, {**rule, "params": {"maxUnits": "8"}}), (Rule, rule),
+                    (Rule, {"id": "najdluzsze-okienko", "kind": "soft", "params": {"maxGapMinutes": float("inf")}}),
+                    (ResourceBlock, {"id": "b", "type": "resourceBlock", **period}),
+                    (RoomUnavailablePayload, {"roomId": "P1-102", **period}),
+                    (BreakOverride, {"from": "12:00", "to": "12:00"})]:
+    with pytest.raises(ValidationError):
+      cls.model_validate(data)
 
 
 def test_criteria_config_matches_model():

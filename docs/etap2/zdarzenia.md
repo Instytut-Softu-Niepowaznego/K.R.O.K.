@@ -26,7 +26,7 @@ Schematy to modele pydantic w `src/krok/model/events.py`: `parse_event(linia_alb
 
 | `type` | `payload` | Skutek (problem i otoczenie) |
 |---|---|---|
-| `roomUnavailable` | `roomId`, `from`, `to`, opcjonalnie `fromTime`/`toTime`, `reason` | jak `resourceBlock`: krótka blokada zmienia terminarz, długa trafia do solvera |
+| `roomUnavailable` | `roomId`, `from`, `to`, opcjonalnie `fromTime`/`toTime` (`fromTime` przed `toTime`), `reason` | jak `resourceBlock`: krótka blokada zmienia terminarz, długa trafia do solvera |
 | `lecturerAbsent` | `lecturerId`, `from`, `to`, `reason` | krótka: terminarz i raport, długa: ponowne planowanie z zastępstwem |
 | `lecturerAvailabilityChanged` | `lecturerId`, `effectiveFrom`, `availability` (nowa, pełna lista przedziałów) | ponowne planowanie |
 | `groupSizeChanged` | `groupId`, `size`, `effectiveFrom` | ponowne planowanie, możliwa zmiana sali |

@@ -128,6 +128,7 @@ Typy wyjątków:
 | `dayOverride` | W danym dniu obowiązuje plan innego dnia tygodnia (i opcjonalnie innej parzystości). |
 | `resourceBlock` | Niedostępność konkretnej sali, prowadzącego lub grupy w danym okresie. |
 
+- `fromTime`/`toTime` podaje się razem i `fromTime` musi być przed `toTime` (tak samo `from`–`to` w `breaks.overrides` i w zdarzeniach). Blokadę przez północ zapisuje się jako dwie.
 - `scope` opcjonalne. Brak = wszystkie dane. Można zawęzić do `facultyIds`, `groupIds` (z potomkami), `roomIds`, `lecturerIds`.
 - `partTimeSessions`: zjazdy studiów zaocznych, domyślnie co 2 tygodnie. Układamy jeden powtarzalny weekend, a kalendarz nakłada go na daty zjazdów. Różne zajęcia na różnych zjazdach na razie pomijamy.
 - `weekParityOverrides`: ręczne ustawienie parzystości tygodnia albo `null`, żeby tydzień nie liczył się do naprzemienności A/B.

@@ -1,29 +1,15 @@
 """Walidator planu: rejestr reguł po `rule.id` i raport (docs/etap1/kryteria.md, „Jak liczymy: walidator”)."""
 
 from time import perf_counter
-from typing import Annotated
-
-from pydantic import Field, TypeAdapter, ValidationError
 
 from krok.model import Dataset, Performance, Plan, PlanReport, RuleMetric, SoftMetrics, Target
-from krok.model.base import StudyMode, Time
+from krok.model.config import rule_param_errors
 
 from .context import ConfigError, build_context
 from .hard import HARD
 from .soft import SOFT, STATS
 
 RULE_IDS = [*HARD, *SOFT]
-
-_COUNT = TypeAdapter(Annotated[int, Field(ge=0, strict=True)])
-_MINUTES = TypeAdapter(Annotated[float, Field(ge=0, strict=True, allow_inf_nan=False)])
-# Wymagane parametry reguł i ich typy (docs/etap1/kryteria.md). Sprawdzane także dla wyłączonych reguł.
-PARAMS = {
-  "max-jednostek-dziennie": {"maxUnits": _COUNT},
-  "okienka-studentow": {"toleranceMinutes": _MINUTES},
-  "najdluzsze-okienko": {"maxGapMinutes": _MINUTES},
-  "przejscia-miedzy-budynkami": {"maxPerDay": _COUNT},
-  "pozne-zajecia": {"after": TypeAdapter(Time), "studyModes": TypeAdapter(list[StudyMode])},
-}
 
 
 def _check_rules(plan: Plan, ds: Dataset) -> None:
@@ -42,14 +28,11 @@ def _check_rules(plan: Plan, ds: Dataset) -> None:
     raise ConfigError(f"reguły z rodzajem bez obsługi: {', '.join(wrong)}")
   # Parametry i statystyki w target sprawdzamy dla wszystkich reguł, także wyłączonych: włączenie reguły
   # nie może dopiero wtedy ujawnić błędu konfiguracji.
+  # Model odrzuca złe parametry przy wczytaniu (RULE_PARAMS), a tu łapiemy reguły zmienione już po wczytaniu.
   for r in rules:
-    for name, adapter in PARAMS.get(r.id, {}).items():
-      if name not in r.params:
-        raise ConfigError(f"reguła {r.id}: brak parametru {name}")
-      try:
-        adapter.validate_python(r.params[name])
-      except ValidationError:
-        raise ConfigError(f"reguła {r.id}: niepoprawny parametr {name}={r.params[name]!r}") from None
+    errors = rule_param_errors(r)
+    if errors:
+      raise ConfigError(errors[0])
     stats = STATS.get(r.id, {"total"})
     unknown_stats = [t.stat for t in r.target or [] if t.stat not in stats]
     if unknown_stats:

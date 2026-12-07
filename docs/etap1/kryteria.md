@@ -4,7 +4,7 @@
 
 ## Zasady
 
-- **Kryterium = reguła w konfiguracji.** Każda reguła ma `id`, `kind` (`hard` lub `soft`), `enabled`, opcjonalne `params`, dla miękkich `weight` i opcjonalny `target`. Format jest opisany w [modelu domeny](model-domeny.md#zasady-układania).
+- **Kryterium = reguła w konfiguracji.** Każda reguła ma `id`, `kind` (`hard` lub `soft`), `enabled`, opcjonalne `params`, dla miękkich `weight` i opcjonalny `target`. Format jest opisany w [modelu domeny](model-domeny.md#zasady-układania). Wymagane `params` (kolumna `params` w tabelach niżej) i ich typy sprawdza model przy wczytaniu konfiguracji (`RULE_PARAMS` w `src/krok/model/config.py`), także dla wyłączonych reguł.
 - **Plan poprawny** to plan bez żadnego naruszenia włączonej reguły twardej. Solver może zwrócić plan częściowy (np. gdy dla zajęć nie ma sali), ale walidacja oznacza go wtedy jako niepoprawny, a raport wskazuje naruszenia.
 - **Jakość planu** to wartości reguł miękkich. Solver minimalizuje sumę `weight × wartość` po włączonych regułach miękkich.
 - **Mierzy kod, nie model.** Wszystkie wartości liczy walidator z planu, danych i `rulesSnapshot`, niezależnie od solvera. Dzięki temu da się porównać plany ułożone przy różnych zasadach.
