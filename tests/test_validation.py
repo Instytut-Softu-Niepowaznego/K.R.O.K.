@@ -4,10 +4,11 @@ from collections import defaultdict
 import pytest
 
 from krok.generator import generate, load_preset
-from krok.model import Assignment, Plan, ResourceBlock, RulesSnapshot, Scope, to_hhmm, to_minutes
+from krok.model import Assignment, Plan, ResourceBlock, RulesSnapshot, Scope, Target, to_hhmm, to_minutes
 from krok.perception import build_state
 from krok.perception.measures import day_window
 from krok.validation import ConfigError, meeting_end, soft_metrics, validate
+from krok.validation.soft import SOFT
 
 
 def greedy_plan(ds) -> Plan:
@@ -183,11 +184,13 @@ def test_every_injected_violation_is_detected(mini):
   big.start, big.units, inner.start, inner.units = "08:00", 4, "09:00", 1
   after.start = to_hhmm(_end(ds0, big))  # przerwa 0 min po dłuższym, a długa po zagnieżdżonym
   nested = plan0.model_copy(deep=True, update={"assignments": [big, inner, after]})
+  inner.room_id = near[b2]  # zagnieżdżone w innym budynku: bez przejścia, bo dłuższe trwa dalej w b1
   for r in nested.rules_snapshot.rules:
-    r.enabled = r.id in ("przerwa-miedzy-zajeciami", "okienka-studentow", "najdluzsze-okienko")
+    r.enabled = r.id in ("przerwa-miedzy-zajeciami", "okienka-studentow", "najdluzsze-okienko", "przejscia-miedzy-budynkami")
   report = validate(nested, ds0)
   assert any(v.rule_id == "przerwa-miedzy-zajeciami" and v.assignment_ids == [big.id, after.id] for v in report.violations)
-  assert {m.rule_id: m.value for m in report.metrics if m.kind == "soft"} == {"okienka-studentow": 0, "najdluzsze-okienko": 0}
+  assert {m.rule_id: m.value for m in report.metrics if m.kind == "soft"} == {
+    "okienka-studentow": 0, "najdluzsze-okienko": 0, "przejscia-miedzy-budynkami": 0}
 
   # Tydzień B ma okienko, tydzień A nie: wartość to gorszy tydzień, raport podaje oba.
   ab = plan.model_copy(deep=True)
@@ -196,7 +199,7 @@ def test_every_injected_violation_is_detected(mini):
   assert metric.value == leaves * 200 and metric.by_week["A"]["total"] == 0 and metric.by_week["B"]["total"] == 800
 
 
-def test_rules_are_data(mini):
+def test_rules_are_data(mini, monkeypatch):
   """Wyłączenie reguły, zmiana parametru i nieznana reguła działają przez rulesSnapshot, bez zmian w kodzie."""
   ds, plan = mini
   broken = plan.model_copy(deep=True)
@@ -235,6 +238,15 @@ def test_rules_are_data(mini):
     mutate(p)
     with pytest.raises(ConfigError, match=message):
       validate(p, ds)
+
+  # Cel przy tygodniach A/B musi spełniać każdy tydzień, nie tylko ten z większym total.
+  fn, unit = SOFT["pozne-zajecia"]
+  monkeypatch.setitem(SOFT, "pozne-zajecia", (lambda ctx, rule: {"A": {"total": 10, "late": 1}, "B": {"total": 5, "late": 9}}, unit))
+  weeks = plan.model_copy(deep=True)
+  rule_of(weeks, "pozne-zajecia").target = [Target(stat="late", max=2)]
+  metric = next(m for m in validate(weeks, ds).metrics if m.rule_id == "pozne-zajecia")
+  assert metric.stats == {"total": 10, "late": 1} and not metric.met
+  monkeypatch.setitem(SOFT, "pozne-zajecia", (fn, unit))
 
   # Sale zablokowane na cały semestr nie liczą się jako sale, które mieszczą grupę (jak brak-sali w percepcji).
   blocked = ds.model_copy(deep=True)

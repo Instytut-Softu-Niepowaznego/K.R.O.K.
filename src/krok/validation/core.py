@@ -53,6 +53,7 @@ def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanRepor
       found = HARD[rule.id](ctx, rule)
       violations += found
       stats, unit = {"total": float(len(found))}, "naruszenia"
+      weeks = {"all": stats}
     else:
       fn, unit = SOFT[rule.id]
       weeks = fn(ctx, rule)
@@ -62,8 +63,10 @@ def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanRepor
     missing = [t.stat for t in target if t.stat not in stats]
     if missing:
       raise ConfigError(f"reguła {rule.id}: nieznana statystyka w target: {', '.join(missing)} (są: {', '.join(stats)})")
+    # Cel musi spełniać każdy tydzień: gorszy pod względem total nie musi być gorszy w innej statystyce.
+    met = all(w[t.stat] <= t.max for w in weeks.values() for t in target)
     metrics.append(RuleMetric(rule_id=rule.id, kind=rule.kind, value=stats["total"], unit=unit, stats=stats,
-                              by_week=by_week, target=target, met=all(stats[t.stat] <= t.max for t in target)))
+                              by_week=by_week, target=target, met=met))
 
   return PlanReport(plan_id=plan.plan_id, valid=not any(v.kind == "hard" for v in violations), metrics=metrics,
                     performance=Performance(validate_seconds=round(perf_counter() - t0, 4)), violations=violations,

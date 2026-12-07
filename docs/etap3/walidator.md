@@ -22,13 +22,14 @@ Rejestr funkcji po `rule.id` (`src/krok/validation/hard.py`, `soft.py`). Nowy ro
 - `enabled: false` pomija regułę. Wyłączona reguła twarda trafia do `warnings` raportu.
 - Każda reguła ma obsługę tylko w jednej postaci: reguły twarde z kryteriów są tylko twarde, a miękkie tylko miękkie. Inny `kind` w konfiguracji to `ConfigError`, bo reguła miękka oznaczona jako twarda nie unieważniałaby planu, a twarda oznaczona jako miękka trafiłaby do wektora uczenia (#38).
 - Reguła twarda bez `target` ma cel `total` = 0. Reguła miękka bez `target` jest zawsze spełniona.
+- `value` i `stats` pochodzą z tygodnia o większym `total`, ale `met` wymaga, żeby warunki `target` spełniał każdy tydzień, bo tydzień gorszy w `total` nie musi być gorszy np. w `maxPerLeafGroup`.
 
 Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich tabelami. Dodatkowe ustalenia:
 
 | Reguła | Ustalenie |
 |---|---|
 | kolizje, `przerwa-miedzy-zajeciami`, `czas-przejscia` | jedna para spotkań to jedno naruszenie, także gdy dotyczy kilku grup-liści albo obu tygodni |
-| `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka | przerwę liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy ani nie wydłuża okienka, także przy wyłączonych regułach kolizji |
+| `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka, przejścia | kolejne zajęcia liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy, nie wydłuża okienka i nie tworzy przejścia, także przy wyłączonych regułach kolizji |
 | `blokady-zasobow` | spotkanie poza godzinami dnia albo poza dostępnością prowadzącego zgłaszają `godziny-dnia` i `dostepnosc-prowadzacego`, a nie ta reguła |
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |

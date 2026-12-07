@@ -45,7 +45,15 @@ def najdluzsze_okienko(ctx: Context, rule: Rule) -> dict[str, Stats]:
 
 
 def _changes(ms: list[Meeting]) -> int:
-  return sum(1 for x, y in zip(ms, ms[1:]) if x.building and y.building and x.building != y.building)
+  """Zmiany budynku między kolejnymi zajęciami, w parach jak przerwy (`hard._consecutive`): od spotkania kończącego
+  się najpóźniej. Spotkanie zagnieżdżone albo kolidujące nie tworzy przejścia."""
+  changes, last = 0, ms[0]
+  for y in ms[1:]:
+    if y.start >= last.end and last.building and y.building and last.building != y.building:
+      changes += 1
+    if y.end > last.end:
+      last = y
+  return changes
 
 
 def przejscia_miedzy_budynkami(ctx: Context, rule: Rule) -> dict[str, Stats]:

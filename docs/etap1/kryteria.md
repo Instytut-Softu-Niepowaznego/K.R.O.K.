@@ -123,7 +123,7 @@ Pełna lista z wartościami początkowymi. Wartości `timeGrid`, `walkingSpeedKm
 
 - `id` jest jednocześnie rodzajem reguły: walidator i solver mają obsługę dla każdego `id`. Nieznane `id` to błąd konfiguracji, a nie cicho pomijana reguła.
 - `enabled: false` wyłącza regułę w walidatorze i w solverze. Plan ułożony z wyłączoną regułą twardą raport oznacza ostrzeżeniem, bo może łamać podstawowe założenia (np. kolizje).
-- Zmiana `kind` (np. `pojemnosc-sali` jako miękka z karą za przepełnienie) wymaga, żeby reguła miała obsługę w obu postaciach. Na start (#17) reguły z sekcji twardych są tylko twarde, a miękkie tylko miękkie. Walidator liczy wartość każdej reguły niezależnie od `kind`, więc raport zawsze ją pokazuje.
+- Zmiana `kind` (np. `pojemnosc-sali` jako miękka z karą za przepełnienie) wymaga, żeby reguła miała obsługę w obu postaciach. Na start (#17) reguły z sekcji twardych są tylko twarde, a miękkie tylko miękkie, więc inny `kind` w konfiguracji to błąd konfiguracji (`ConfigError` walidatora, #36), a nie cicho zmieniona ocena planu.
 - Zmiana wag, parametrów, wartości docelowych i włączenia nie wymaga zmian w kodzie. Plan zapisuje je w `rulesSnapshot`.
 
 ## Metryki wydajności
@@ -205,5 +205,5 @@ Raport z [modelu domeny](model-domeny.md#raport) rozszerzamy o listę metryk i w
 
 - `valid` = brak naruszeń włączonych reguł twardych.
 - `metrics` ma wpis dla każdej włączonej reguły. `value` i `stats` dotyczą gorszego z tygodni A i B, a `byWeek` z wartościami obu tygodni pojawia się, gdy plan ma tygodnie A/B.
-- `target` jest kopią z `rulesSnapshot`, a `met` mówi, czy reguła spełnia wszystkie jego warunki.
+- `target` jest kopią z `rulesSnapshot`, a `met` mówi, czy reguła spełnia wszystkie jego warunki w każdym tygodniu (przy tygodniach A/B oba muszą je spełniać).
 - `warnings` (lista tekstów) zgłasza m.in. wyłączone reguły twarde.
