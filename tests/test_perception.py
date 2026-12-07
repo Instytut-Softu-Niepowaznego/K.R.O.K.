@@ -36,8 +36,9 @@ def test_travel_minutes_formula_from_criteria():
 
 
 def test_clean_presets_have_no_obstacles_across_seeds():
-  """Typowe dane z generatora da się ułożyć. wydzial/35 to regresja: dwie pule z tymi samymi osobami przekraczały limit."""
-  runs = [("mini", s) for s in range(15)] + [("kierunek", s) for s in range(15)] + [("wydzial", s) for s in (None, 35, 42)]
+  """Typowe dane z generatora da się ułożyć. Regresje: wydzial/35 (dwie pule z tymi samymi osobami przekraczały limit),
+  mini/domyślne, mini/36, kierunek/7 (pula z jedną osobą i przedmiot, którego kompetencję ma tylko ona)."""
+  runs = [("mini", s) for s in (*range(15), None, 36)] + [("kierunek", s) for s in range(15)] + [("wydzial", s) for s in (None, 35, 42)]
   for name, seed in runs:
     _, report = analyze(generate(load_preset(name), seed).dataset)
     assert report.errors == 0, (name, seed, [p.message for p in report.problems if p.severity == "error"])
@@ -114,6 +115,21 @@ def _competence_two_hours(ds):
       lec.availability = [Availability(day="Pn", from_="08:00", to="10:00")]  # jedno spotkanie 95 min, nie więcej
 
 
+def _shared_lecturer(ds):
+  """Jedna osoba ma jedyną kompetencję przedmiotu A i jest całą pulą przedmiotu B. Każdy osobno mieści się w jej
+  limicie, razem nie."""
+  a, b = ds.subjects[:2]
+  lec = ds.lecturers[0]
+  for other in ds.lecturers[1:]:
+    other.competences = [c for c in other.competences if c != a.competence]
+  lec.competences = sorted({*lec.competences, a.competence, b.competence})
+  lec.availability = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  a.lecturer_pools = None
+  b.lecturer_pools = {c.form: [lec.id] for c in ds.classes if c.subject_id == b.id}
+  need = {sid: sum(c.units_per_week for c in ds.classes if c.subject_id == sid) for sid in (a.id, b.id)}
+  lec.max_units_weekly = max(need.values())
+
+
 @pytest.mark.parametrize("preset, broken, code", [
   ("mini", _few_lab_rooms, "za-malo-sal"),
   ("mini", _daily_limit, "spotkanie-ponad-limit-dzienny"),
@@ -122,6 +138,7 @@ def _competence_two_hours(ds):
   ("mini", _blocked_cohort, "zablokowana-grupa"),
   ("mini", _pinned_outsider, "przydzial-bez-kompetencji"),
   ("kierunek", _competence_two_hours, "za-malo-czasu-kompetencji"),
+  ("mini", _shared_lecturer, "limit-wspolnych-prowadzacych"),
 ], ids=lambda x: x.__name__.strip("_") if callable(x) else None)
 def test_each_obstacle_is_detected(preset, broken, code):
   """Celowo zepsute dane dają w raporcie właściwy kod przeszkody."""

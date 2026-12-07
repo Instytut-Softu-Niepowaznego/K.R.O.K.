@@ -257,10 +257,41 @@ class _Checker:
                    "dostepnosc-prowadzacego", [i.cls.id for i in infos if i.study_mode == m], [comp],
                    (*comp_rules, "kolizja-prowadzacych"))
 
+    self._shared_limits(lec_by_id, subjects)
+
     for lec in self.ds.lecturers:
       if not self.s.lecturer_availability.get(lec.id) and lec.id not in pinned:
         self.add("prowadzacy-bez-dostepnosci", "warning", f"{lec.id} nie ma żadnej dostępności", ids=[lec.id])
     return balances
+
+  def _shared_limits(self, lec_by_id: dict, subjects: dict) -> None:
+    """Zajęcia, które może poprowadzić tylko zbiór osób S (`available`: przydział, pula albo kompetencja, po
+    dostępności), wymagają najwyżej tyle, ile suma limitów S. Zajęcia z jednego źródła sprawdzają kody wyżej,
+    tu łączymy różne źródła, np. pulę z jedną osobą i przedmiot, którego kompetencję ma tylko ona."""
+    def source(i: ClassInfo) -> tuple:
+      if i.cls.lecturer_id:
+        return ("pin", i.cls.lecturer_id)
+      if subjects[i.cls.subject_id].pool(i.cls.form) is not None:
+        return ("pool", i.cls.subject_id, i.cls.form)
+      return ("comp", i.competence)
+
+    infos = [i for i in self.s.classes.values() if i.available]
+    reported: list[frozenset] = []
+    for group in sorted({frozenset(i.available) for i in infos}, key=lambda s: (len(s), sorted(s))):
+      if any(r <= group for r in reported):
+        continue  # nadzbiór przeciążonego zbioru: ta sama przeszkoda
+      inside = [i for i in infos if set(i.available) <= group]
+      if len({source(i) for i in inside}) < 2:
+        continue
+      limit = sum(lec_by_id[lid].max_units_weekly for lid in group)
+      week = max(WEEKS, key=lambda w: _need(inside, w))
+      if _need(inside, week) > limit:
+        reported.append(group)
+        who = ", ".join(sorted(group))
+        self.add("limit-wspolnych-prowadzacych", "error", f"Zajęcia, które może poprowadzić tylko {who}, wymagają "
+                 f"{_need(inside, week):g} jednostek w tygodniu {week}, a łączny limit to {limit}",
+                 "limit-godzin-prowadzacego", [i.cls.id for i in inside], sorted(group),
+                 (*SCHEDULED, "kompetencja-prowadzacego", "dostepnosc-prowadzacego", "godziny-dnia", "spojnosc-planu"))
 
   def _mode_limits(self, what: str, code: str, infos: list[ClassInfo], lec_by_id: dict, ids: list[str]) -> None:
     """Limit w każdym trybie osobno: zajęcia zaoczne może poprowadzić tylko ktoś, komu mieszczą się w weekend,

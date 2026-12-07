@@ -51,6 +51,7 @@ Każde sprawdzenie zakłada, że obowiązują pewne reguły twarde. Jeśli któr
 | `limit-prowadzacego` | `limit-godzin-prowadzacego` | przydziały na sztywno przekraczają `maxUnitsWeekly` w tygodniu A lub B |
 | `limit-puli` | `limit-godzin-prowadzacego` | zajęcia z pulą przekraczają łączny limit puli albo, w danym trybie, limit osób z puli, które mogą je w nim prowadzić |
 | `limit-kompetencji` | `limit-godzin-prowadzacego` | zajęcia z kompetencją przekraczają sumę limitów prowadzących z tą kompetencją, łącznie albo w danym trybie (licząc tylko tych, którzy mogą je w nim prowadzić) |
+| `limit-wspolnych-prowadzacych` | `limit-godzin-prowadzacego` | zajęcia, które może poprowadzić tylko zbiór osób S (po dostępności), przekraczają sumę limitów S, gdy łączą różne źródła (przydział na sztywno, pulę, kompetencję), np. pulę z jedną osobą i przedmiot, którego kompetencję ma tylko ona |
 | `za-malo-sal` | `komplet-godzin` | czas zajęć sal danego typu, trybu i progu pojemności (grupy ≥ k osób → sale ≥ k miejsc) przekracza dostępny czas tych sal |
 | `za-malo-czasu-grupy` | `komplet-godzin` | plan studenta wymaga więcej czasu, niż dają dni zajęć po blokadach grupy i jej przodków |
 | `za-duzo-jednostek-grupy` | `max-jednostek-dziennie` | plan studenta ma więcej jednostek niż `maxUnits` × liczba dni |

@@ -112,3 +112,37 @@ def build_pools(preset: Preset, config: Config, subjects: list[Subject], classes
           commit(pool, key)
           pools[form] = sorted(lec.id for lec in pool)
     s.lecturer_pools = pools or None
+
+  _drop_overloading_pools(subjects, classes, lecturers, modes, demand, can_teach)
+
+
+def _drop_overloading_pools(subjects, classes, lecturers, modes, demand, can_teach) -> None:
+  """Zajęcia, które może poprowadzić tylko zbiór osób S, nie mogą wymagać więcej niż suma limitów S.
+
+  Rezerwacje w `build_pools` liczą tylko pule, więc pula z jedną osobą razem z przedmiotem, którego kompetencję
+  ma tylko ta osoba, mogła przekroczyć jej limit (np. `mini`, seed 42: P-0003 ma 14 wymuszonych jednostek przy
+  limicie 13). Wtedy forma z największym zapotrzebowaniem traci pulę i prowadzącego wybiera się spośród wszystkich
+  z kompetencją. Dane bez takiego przekroczenia zostają bez zmian.
+  """
+  subject_of = {s.id: s for s in subjects}
+  lec_by_id = {lec.id: lec for lec in lecturers}
+
+  def able(c: Class) -> frozenset[str]:
+    s = subject_of[c.subject_id]
+    ids = [c.lecturer_id] if c.lecturer_id else s.pool(c.form) or [lec.id for lec in lecturers if s.competence in lec.competences]
+    return frozenset(lid for lid in ids if lid in lec_by_id and can_teach(lec_by_id[lid], (c.subject_id, c.form), modes[c.id]))
+
+  def overloading_pools() -> list[tuple[str, str]]:
+    sets = {c.id: able(c) for c in classes}
+    for group in sorted({s for s in sets.values() if s}, key=lambda s: (len(s), sorted(s))):
+      inside = [c for c in classes if sets[c.id] and sets[c.id] <= group]
+      if peak_units(inside) > sum(lec_by_id[lid].max_units_weekly for lid in group):
+        pooled = sorted({(c.subject_id, c.form) for c in inside if not c.lecturer_id and subject_of[c.subject_id].pool(c.form)})
+        if pooled:
+          return pooled
+    return []
+
+  while pooled := overloading_pools():
+    sid, form = max(pooled, key=lambda k: (demand[k], k))
+    s = subject_of[sid]
+    s.lecturer_pools = {f: p for f, p in s.lecturer_pools.items() if f != form} or None
