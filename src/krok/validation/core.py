@@ -11,16 +11,35 @@ from .soft import SOFT
 RULE_IDS = [*HARD, *SOFT]
 
 
-def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanReport:
-  """Ocenia plan regułami z `plan.rulesSnapshot`. `baseline` to plan bazowy dla `stabilnosc-planu`.
-
-  Nieznane `id` reguły, brak wymaganego parametru albo nieznana statystyka w `target` → ConfigError.
-  """
-  t0 = perf_counter()
+def _check_rules(plan: Plan, ds: Dataset) -> None:
+  """Zasady, których walidator nie umie ocenić, to ConfigError, a nie cicho zły wynik."""
   rules = plan.rules_snapshot.rules
   unknown = [r.id for r in rules if r.id not in HARD and r.id not in SOFT]
   if unknown:
     raise ConfigError(f"nieznane reguły: {', '.join(unknown)}")
+  repeated = sorted({r.id for r in rules if sum(x.id == r.id for x in rules) > 1})
+  if repeated:
+    raise ConfigError(f"powtórzone reguły: {', '.join(repeated)}")
+  # Reguła ma obsługę tylko w jednej postaci (kryteria: twarde tylko twarde, miękkie tylko miękkie).
+  wrong = [f"{r.id} ({r.kind}, obsługa: {'hard' if r.id in HARD else 'soft'})" for r in rules
+           if r.kind != ("hard" if r.id in HARD else "soft")]
+  if wrong:
+    raise ConfigError(f"reguły z rodzajem bez obsługi: {', '.join(wrong)}")
+  days = plan.rules_snapshot.time_grid.days_by_study_mode
+  missing = sorted({p.study_mode for p in ds.programs} - set(days))
+  if missing:
+    raise ConfigError(f"timeGrid.daysByStudyMode nie ma dni dla trybów: {', '.join(missing)}")
+
+
+def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanReport:
+  """Ocenia plan regułami z `plan.rulesSnapshot`. `baseline` to plan bazowy dla `stabilnosc-planu`.
+
+  Nieznane albo powtórzone `id` reguły, `kind` bez obsługi, tryb studiów bez dni, brak wymaganego parametru
+  albo nieznana statystyka w `target` → ConfigError.
+  """
+  t0 = perf_counter()
+  _check_rules(plan, ds)
+  rules = plan.rules_snapshot.rules
   ctx = build_context(plan, ds, baseline)
 
   metrics, violations, warnings = [], [], []

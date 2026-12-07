@@ -18,9 +18,9 @@ report = validate(new_plan, dataset, baseline=old_plan)   # stabilnosc-planu wzg
 
 Rejestr funkcji po `rule.id` (`src/krok/validation/hard.py`, `soft.py`). Nowy rodzaj reguły to nowa funkcja i wpis w rejestrze.
 
-- Nieznane `id`, brak wymaganego parametru (np. `maxUnits`) albo statystyka w `target`, której reguła nie liczy, to `ConfigError`, a nie cicho pominięta reguła.
+- Nieznane albo powtórzone `id`, brak wymaganego parametru (np. `maxUnits`), statystyka w `target`, której reguła nie liczy, i tryb studiów programu bez dni w `daysByStudyMode` to `ConfigError`, a nie cicho pominięta reguła albo błędny wynik.
 - `enabled: false` pomija regułę. Wyłączona reguła twarda trafia do `warnings` raportu.
-- `kind` z konfiguracji decyduje, czy naruszenia unieważniają plan (`valid`) i czy reguła trafia do wektora miękkiego.
+- Każda reguła ma obsługę tylko w jednej postaci: reguły twarde z kryteriów są tylko twarde, a miękkie tylko miękkie. Inny `kind` w konfiguracji to `ConfigError`, bo reguła miękka oznaczona jako twarda nie unieważniałaby planu, a twarda oznaczona jako miękka trafiłaby do wektora uczenia (#38).
 - Reguła twarda bez `target` ma cel `total` = 0. Reguła miękka bez `target` jest zawsze spełniona.
 
 Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich tabelami. Dodatkowe ustalenia:
@@ -32,6 +32,7 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |
 | `komplet-godzin` | jedno naruszenie na każde brakujące albo nadmiarowe spotkanie |
+| `pojemnosc-sali` | zajęcia bez żadnej mieszczącej je sali liczy wśród sal dostępnych w semestrze, czyli bez zablokowanych na cały semestr, gdy `blokady-zasobow` jest włączona (tak samo jak `brak-sali` w percepcji) |
 | `przejscia-miedzy-budynkami` | `meanPerLeafGroupDay` dzieli sumę przejść studentów i prowadzących przez grupy-liście × dni zajęć, jak w kryteriach |
 
 Statystyki reguł miękkich: `total` każdej reguły, a poza tym `meanPerLeafGroup` i `maxPerLeafGroup` dla reguł liczonych po grupach-liściach (okienka, długie okienka, równomierność), `meanPerLeafGroupDay` i `daysOverMaxPerDay` dla przejść, `shareOfUnits` dla budynku macierzystego i `changedUnaffected` dla stabilności.
@@ -51,4 +52,4 @@ Na planach o rozmiarze presetów walidacja trwa około 0,05 s dla `kierunek` (41
 `tests/test_validation.py`:
 - plan ułożony zachłannie dla `mini` jest poprawny, a raport ma metrykę każdej włączonej reguły i wektor 7 reguł miękkich;
 - każda z 15 reguł twardych wykrywa wstrzyknięte naruszenie. Wartości reguł miękkich na małym planie zgadzają się z policzonymi ręcznie, także dla tygodni A/B i planu bazowego;
-- zasady to dane: wyłączenie reguły, zmiana parametru i `target` w `rulesSnapshot`, niezależność od bieżącego `config.json`, `ConfigError` dla nieznanej reguły i brakującego parametru.
+- zasady to dane: wyłączenie reguły, zmiana parametru i `target` w `rulesSnapshot`, niezależność od bieżącego `config.json`, `ConfigError` dla nieznanej, powtórzonej i źle oznaczonej reguły, brakującego parametru i trybu bez dni, sale zablokowane na cały semestr w `pojemnosc-sali`.

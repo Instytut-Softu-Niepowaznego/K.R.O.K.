@@ -148,9 +148,11 @@ def pojemnosc_sali(ctx: Context, rule: Rule) -> list[Violation]:
   out = [_v(rule, f"{m.a.id}: sala {m.room.id} ma {m.room.capacity} miejsc, grupa {m.group.id} {m.group.size} osób", [m])
          for m in ctx.meetings if m.room and m.group and m.room.capacity < m.group.size]
   by_type = ctx.enabled("typ-sali")
+  # Sale dostępne w semestrze: bez zablokowanych na cały semestr, gdy blokady-zasobow jest włączona (percepcja #10).
+  usable = [r for rooms in ctx.state.rooms_by_type.values() for r in rooms]
   for c in ctx.ds.classes:
     size = ctx.groups[c.group_id].size
-    if not any(r.capacity >= size for r in ctx.ds.rooms if not by_type or r.type == c.room_type):
+    if not any(r.capacity >= size for r in usable if not by_type or r.type == c.room_type):
       where = f"typu {c.room_type} " if by_type else ""
       out.append(_v(rule, f"żadna sala {where}nie mieści grupy {c.group_id} ({size} osób)", class_ids=[c.id]))
   return out

@@ -204,9 +204,28 @@ def test_rules_are_data(mini):
   next(r for r in target.rules_snapshot.rules if r.id == "okienka-studentow").target[0].max = -1
   assert not next(m for m in validate(target, ds).metrics if m.rule_id == "okienka-studentow").met
 
-  for bad, message in [("nie-ma-takiej", "nieznane reguły"), ("max-jednostek-dziennie", "brak parametru maxUnits")]:
+  def rule_of(p, rule_id):
+    return next(r for r in p.rules_snapshot.rules if r.id == rule_id)
+
+  bad_rules = [
+    (lambda p: setattr(rule_of(p, "max-jednostek-dziennie"), "id", "nie-ma-takiej"), "nieznane reguły"),
+    (lambda p: rule_of(p, "max-jednostek-dziennie").params.clear(), "brak parametru maxUnits"),
+    (lambda p: p.rules_snapshot.rules.append(rule_of(p, "kolizja-sal").model_copy()), "powtórzone reguły: kolizja-sal"),
+    (lambda p: setattr(rule_of(p, "okienka-studentow"), "kind", "hard"), "okienka-studentow \\(hard, obsługa: soft\\)"),
+    (lambda p: setattr(rule_of(p, "kolizja-sal"), "kind", "soft"), "kolizja-sal \\(soft, obsługa: hard\\)"),
+    (lambda p: p.rules_snapshot.time_grid.days_by_study_mode.pop("full-time"), "nie ma dni dla trybów: full-time"),
+  ]
+  for mutate, message in bad_rules:
     p = plan.model_copy(deep=True)
-    rule = next(r for r in p.rules_snapshot.rules if r.id == "max-jednostek-dziennie")
-    rule.id, rule.params = bad, {}
+    mutate(p)
     with pytest.raises(ConfigError, match=message):
       validate(p, ds)
+
+  # Sale zablokowane na cały semestr nie liczą się jako sale, które mieszczą grupę (jak brak-sali w percepcji).
+  blocked = ds.model_copy(deep=True)
+  c = blocked.classes[0]
+  size = next(g.size for g in blocked.groups if g.id == c.group_id)
+  fitting = [r.id for r in blocked.rooms if r.type == c.room_type and r.capacity >= size]
+  blocked.calendar.exceptions.append(ResourceBlock(id="all", type="resourceBlock", from_=blocked.calendar.semester_start,
+                                                   to=blocked.calendar.semester_end, scope=Scope(room_ids=fitting)))
+  assert any(v.rule_id == "pojemnosc-sali" and v.class_ids == [c.id] for v in validate(plan, blocked).violations)

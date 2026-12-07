@@ -50,7 +50,7 @@ def test_criteria_config_matches_model():
 
 
 def test_reference_errors_finds_broken_references():
-  """`reference_errors` zgłasza wiszące odwołania, duplikaty id, cykl grup i błędne pule prowadzących."""
+  """`reference_errors` zgłasza wiszące odwołania, duplikaty id, cykl grup, błędne pule prowadzących i tryb bez dni."""
   ds = generate(load_preset("mini")).dataset
   ds.classes[0].group_id = "NIE-MA"
   ds.rooms.append(ds.rooms[0])
@@ -62,6 +62,7 @@ def test_reference_errors_finds_broken_references():
   pinned = next(c for c in ds.classes if c.subject_id == subject.id)
   subject.lecturer_pools = {"P": [outsider.id, "P-9999"], pinned.form: [insider.id]}
   pinned.lecturer_id = outsider.id
+  del ds.config.time_grid.days_by_study_mode["full-time"]
 
   errors = "\n".join(reference_errors(ds))
   assert "nieznane groupId NIE-MA" in errors
@@ -70,3 +71,4 @@ def test_reference_errors_finds_broken_references():
   assert f"{outsider.id} nie ma kompetencji {subject.competence}" in errors
   assert "nieznane lecturerId P-9999" in errors
   assert f"lecturerId {outsider.id} spoza puli {subject.id}/{pinned.form}" in errors
+  assert "config: tryb full-time nie ma dni w timeGrid.daysByStudyMode" in errors
