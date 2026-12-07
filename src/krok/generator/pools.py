@@ -129,7 +129,9 @@ def _drop_overloading_pools(subjects, classes, lecturers, modes, demand, can_tea
 
   def able(c: Class) -> frozenset[str]:
     s = subject_of[c.subject_id]
-    ids = [c.lecturer_id] if c.lecturer_id else s.pool(c.form) or [lec.id for lec in lecturers if s.competence in lec.competences]
+    pool = s.pool(c.form)  # pusta pula to nikt, a nie wszyscy z kompetencją (jak w EnvironmentState)
+    ids = [c.lecturer_id] if c.lecturer_id else pool if pool is not None else [
+      lec.id for lec in lecturers if s.competence in lec.competences]
     return frozenset(lid for lid in ids if lid in lec_by_id and can_teach(lec_by_id[lid], (c.subject_id, c.form), modes[c.id]))
 
   def overloading_pools() -> list[tuple[str, str]]:
@@ -137,7 +139,8 @@ def _drop_overloading_pools(subjects, classes, lecturers, modes, demand, can_tea
     for group in sorted({s for s in sets.values() if s}, key=lambda s: (len(s), sorted(s))):
       inside = [c for c in classes if sets[c.id] and sets[c.id] <= group]
       if peak_units(inside) > sum(lec_by_id[lid].max_units_weekly for lid in group):
-        pooled = sorted({(c.subject_id, c.form) for c in inside if not c.lecturer_id and subject_of[c.subject_id].pool(c.form)})
+        pooled = sorted({(c.subject_id, c.form) for c in inside
+                         if not c.lecturer_id and subject_of[c.subject_id].pool(c.form) is not None})
         if pooled:
           return pooled
     return []

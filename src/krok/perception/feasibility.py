@@ -271,15 +271,16 @@ class _Checker:
     """Zajęcia, które może poprowadzić tylko zbiór osób S (`available`: przydział, pula albo kompetencja, po
     dostępności), wymagają najwyżej tyle, ile suma limitów S. Łapie np. pulę z jedną osobą razem z przedmiotem,
     którego kompetencję ma tylko ona, albo długie zajęcia, które mieszczą się w dostępności jednej osoby z kilku.
-    Zbiór, którego wszystkie zajęcia zgłosiła już inna kontrola limitu, jest pomijany, żeby nie dublować błędów."""
+    Liczy tylko zajęcia, których nie zgłosiła już inna kontrola limitu: przeszkoda wynikająca z już zgłoszonego
+    przeciążenia nie trafia do raportu drugi raz. Mniejsza suma nadal przekraczająca limit to warunek konieczny."""
     covered = {cid for p in self.problems if p.code in LIMIT_CODES for cid in p.class_ids}
     infos = [i for i in self.s.classes.values() if i.available]
     reported: list[frozenset] = []
     for group in sorted({frozenset(i.available) for i in infos}, key=lambda s: (len(s), sorted(s))):
       if any(r <= group for r in reported):
         continue  # nadzbiór przeciążonego zbioru: ta sama przeszkoda
-      inside = [i for i in infos if set(i.available) <= group]
-      if all(i.cls.id in covered for i in inside):
+      inside = [i for i in infos if set(i.available) <= group and i.cls.id not in covered]
+      if not inside:
         continue
       limit = sum(lec_by_id[lid].max_units_weekly for lid in group)
       week = max(WEEKS, key=lambda w: _need(inside, w))

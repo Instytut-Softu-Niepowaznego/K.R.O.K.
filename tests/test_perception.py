@@ -3,7 +3,7 @@ import pytest
 
 from krok.generator import generate, load_preset
 from krok.model import Availability, Building, ResourceBlock, Scope
-from krok.perception import analyze, travel_minutes
+from krok.perception import analyze, build_state, travel_minutes
 
 
 def data(name: str = "mini"):
@@ -145,6 +145,30 @@ def _long_class_one_lecturer(ds):
   a.availability = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
   b.availability = [Availability(day=d, from_="08:00", to="09:50") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]  # 2 jednostki
   a.max_units_weekly, b.max_units_weekly = 3, 40
+
+
+def test_shared_limit_does_not_repeat_reported_overload():
+  """Przeciążenie przydziałem na sztywno zgłasza limit-prowadzacego. Zbiór osób, który przekracza limit tylko
+  przez to przeciążenie, nie dostaje drugiego błędu limit-wspolnych-prowadzacych."""
+  ds = data()
+  week = [Availability(day=d, from_="07:30", to="20:00") for d in ("Pn", "Wt", "Śr", "Cz", "Pt")]
+  a, b = ds.subjects[:2]
+  p, q = ds.lecturers[:2]
+  for lec in ds.lecturers:
+    lec.competences = [c for c in lec.competences if c != b.competence]
+  p.competences = sorted({*p.competences, a.competence, b.competence})
+  q.competences = sorted({*q.competences, b.competence})
+  p.availability = q.availability = week
+  a.lecturer_pools = b.lecturer_pools = None
+  pinned = next(c for c in ds.classes if c.subject_id == a.id)
+  pinned.lecturer_id = p.id
+  p.max_units_weekly = pinned.units_per_week - 1  # sam przydział przekracza limit P
+  # Limit {P, Q} o 1 mniejszy niż wszystkie zajęcia, które mogą poprowadzić tylko P lub Q: bez przydziału P mieszczą się.
+  only_pq = [i for i in build_state(ds).classes.values() if i.available and set(i.available) <= {p.id, q.id}]
+  need = max(sum(i.cls.units_per_week for i in only_pq if i.in_week(w)) for w in ("A", "B"))
+  q.max_units_weekly = need - 1 - p.max_units_weekly
+  report = codes(analyze(ds)[1])
+  assert "limit-prowadzacego" in report and "limit-wspolnych-prowadzacych" not in report, sorted(report)
 
 
 @pytest.mark.parametrize("preset, broken, code", [
