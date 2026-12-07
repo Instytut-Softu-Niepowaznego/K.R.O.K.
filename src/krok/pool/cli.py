@@ -13,7 +13,7 @@ from krok.generator import generate, load_preset
 from krok.model import DatasetError, dump_json, load_dataset, reference_errors
 from krok.validation import ConfigError
 
-from .pool import PlanPool, PoolError, generate_pool
+from .pool import GeneratorBug, PlanPool, PoolError, generate_pool
 
 
 def render(pool: PlanPool) -> str:
@@ -68,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
     return 2
   except PoolError as e:
     print(f"Nie udało się zebrać puli: {e}", file=sys.stderr)
+    return 1
+  except GeneratorBug as e:  # błąd generatora, nie danych: komunikat zamiast tracebacku, ale z treścią naruszenia
+    print(f"Generator zbudował plan, który walidator odrzuca (błąd w krok.pool): {e}", file=sys.stderr)
     return 1
   name = preset or args.data.resolve().name or "dane"  # `--data .` → nazwa bieżącego katalogu
   out = args.out or Path("data/generated") / f"pool-{name}.json"

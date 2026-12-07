@@ -33,6 +33,9 @@ STRATEGIES: dict[str, dict[str, Range]] = {
 }
 
 
+STALL_ROUNDS = 5  # pełne rundy strategii bez nowego planu, po których pula się poddaje
+
+
 class PoolError(RuntimeError):
   """Nie udało się zebrać żądanej liczby różnych poprawnych planów."""
 
@@ -42,7 +45,8 @@ class GeneratorBug(AssertionError):
 
 
 class PoolPlan(Model):
-  """Plan z puli: strategia i wylosowane wagi (do odtworzenia), wektor metryk miękkich i przydziały."""
+  """Plan z puli: strategia i wylosowane wagi (skąd wziął się plan; szumu nie zapisujemy, więc same wagi nie
+  odtwarzają przydziałów, cała pula odtwarza się z `seed`), wektor metryk miękkich i przydziały."""
 
   plan_id: Id
   strategy: str
@@ -69,7 +73,9 @@ def generate_pool(ds: Dataset, count: int, seed: int, preset: str | None = None,
   """`count` różnych poprawnych planów. Ten sam `ds` i `seed` dają tę samą pulę. Strategie idą po kolei.
 
   Zasady, których walidator nie umie ocenić → ConfigError (przed pierwszą próbą). Plan z naruszeniem reguły
-  twardej → GeneratorBug, bo generator sprawdza te warunki ostrzej niż walidator.
+  twardej → GeneratorBug, bo generator sprawdza te warunki ostrzej niż walidator. Gdy przez `STALL_ROUNDS` pełnych
+  rund strategii nie przybywa żaden plan (dane, których algorytm nie umie ułożyć, albo stały wektor metryk),
+  PoolError od razu, zamiast wyczerpywać `max_attempts`.
   """
   snapshot = RulesSnapshot.from_config(ds.config)
   validate(Plan(plan_id="config-check", rules_snapshot=snapshot), ds)  # ConfigError dla złych zasad
@@ -78,12 +84,16 @@ def generate_pool(ds: Dataset, count: int, seed: int, preset: str | None = None,
   if max_attempts is None:
     max_attempts = 20 * count
   unplaced: Counter[str] = Counter()
+  duplicates = 0
+  stall_limit = STALL_ROUNDS * len(STRATEGIES)
+  since_last = 0  # próby od ostatniego przyjętego planu
   seen: set[tuple] = set()
   plans: list[PoolPlan] = []
   strategies = cycle(STRATEGIES)
   attempts = 0
-  while len(plans) < count and attempts < max_attempts:
+  while len(plans) < count and attempts < max_attempts and since_last < stall_limit:
     attempts += 1
+    since_last += 1
     strategy = next(strategies)
     ranges = STRATEGIES[strategy]
     weights = {f: round(rng.uniform(*ranges.get(f, _ANY)), 3) for f in FEATURES}
@@ -99,12 +109,17 @@ def generate_pool(ds: Dataset, count: int, seed: int, preset: str | None = None,
     metrics = {m.rule_id: m.value for m in report.metrics if m.kind == "soft"}
     key = tuple(sorted(metrics.items()))
     if key in seen:
+      duplicates += 1
       continue
     seen.add(key)
+    since_last = 0
     plans.append(PoolPlan(plan_id=plan_id, strategy=strategy, weights=weights, metrics=metrics,
                           assignments=plan.assignments))
   if len(plans) < count:
     worst = ", ".join(f"{c} ({n}×)" for c, n in unplaced.most_common(3))
     why = f"; najczęściej nie dało się umieścić: {worst}" if worst else ""
-    raise PoolError(f"po {attempts} próbach tylko {len(plans)} z {count} różnych poprawnych planów{why}")
+    if duplicates:
+      why += f"; {duplicates} planów miało wektor metryk taki jak plan już w puli (czy są włączone reguły miękkie?)"
+    stalled = f", bez nowego planu przez {since_last} prób" if since_last >= stall_limit else ""
+    raise PoolError(f"po {attempts} próbach{stalled} tylko {len(plans)} z {count} różnych poprawnych planów{why}")
   return PlanPool(preset=preset, seed=seed, attempts=attempts, rules_snapshot=snapshot, plans=plans)

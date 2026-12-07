@@ -94,7 +94,11 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
   rules = {r.id: r for r in config.rules if r.enabled}  # wyłączona reguła nie ogranicza planu, jak w walidatorze
   max_units = rules["max-jednostek-dziennie"].params["maxUnits"] if "max-jednostek-dziennie" in rules else math.inf
   late = rules.get("pozne-zajecia")
+  # Cechy liczą to samo co reguły, które sterują: `late` tylko w trybach z `studyModes`, `gap` bez okienek w tolerancji.
   late_after = to_minutes(late.params["after"]) if late and "after" in late.params else day_end
+  late_modes = set(late.params.get("studyModes", [])) if late else set()
+  gaps_rule = rules.get("okienka-studentow")
+  tolerance = gaps_rule.params.get("toleranceMinutes", 0) if gaps_rule else 0
   longest = rules.get("najdluzsze-okienko")
   long_gap = longest.params["maxGapMinutes"] if longest and "maxGapMinutes" in longest.params else math.inf
 
@@ -109,22 +113,32 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
       rooms_by_building[(room_type, r.building_id)].append(r)
   left = {lec.id: lec.max_units_weekly for lec in ds.lecturers}
   busy = _Busy(ds, state)
+  subjects = {s.id: s for s in ds.subjects}
+
+  def competent(c, lid: str) -> bool:
+    """Kompetencja i pula jak w regule `kompetencja-prowadzacego`. Percepcja przyjmuje przydział na sztywno bez tego
+    sprawdzenia, więc bez filtra generator mógłby zbudować plan, który walidator odrzuca."""
+    if "kompetencja-prowadzacego" not in rules:
+      return True
+    subject = subjects[c.subject_id]
+    pool = subject.pool(c.form)
+    return subject.competence in lecturers[lid].competences and (pool is None or lid in pool)
 
   def blocked(group_id: str, start: int, end: int) -> bool:
     return any(s < end and start < e for g in related[group_id] for s, e in state.block_cuts.get(("groups", g), []))
 
-  def score(day: str, start: int, end: int, building: str, lid: str, group_keys: list) -> float:
+  def score(day: str, start: int, end: int, building: str, lid: str, group_keys: list, late_counts: bool) -> float:
     gaps, longs, loads, moves = [], [], [], 0
     for key in [*group_keys, ("L", lid)]:
       before, after = busy.neighbours(key, day, start, end)
       moves += sum(1 for s in (before, after) if s and s.building != building)
       if key[0] == "G":
         dist = [x for x in ((start - before.end) if before else None, (after.start - end) if after else None) if x is not None]
-        gaps.append(min(dist) / 60 if dist else 0.0)
+        gaps.append(min(dist) / 60 if dist and min(dist) > tolerance else 0.0)
         longs.append(float(any(x >= long_gap for x in dist)))
         loads.append(busy.units[(key[1], day)])
     home = lecturers[lid].home_building_id
-    features = {"early": (start - day_start) / 60, "late": max(0, end - late_after) / 60,
+    features = {"early": (start - day_start) / 60, "late": max(0, end - max(start, late_after)) / 60 if late_counts else 0.0,
                 "gap": sum(gaps) / len(gaps), "long": sum(longs) / len(longs), "load": sum(loads) / len(loads),
                 "away": float(home is not None and building != home), "moves": float(moves)}
     return sum(weights.get(f, 0.0) * v for f, v in features.items()) + noise * rng.random()
@@ -133,12 +147,14 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
     group_keys = [("G", leaf) for leaf in leaves[c.group_id]]
     size = groups[c.group_id].size
     units = c.units_per_meeting
+    mode = state.classes[c.id].study_mode
+    late_counts = mode in late_modes
     buildings = sorted({b for (t, b) in rooms_by_building if t == c.room_type})
     found = None
     for lid in choices:
-      if left[lid] < units * meetings_left:  # wszystkie spotkania zajęć prowadzi ta sama osoba
+      if left[lid] < units * meetings_left or not competent(c, lid):  # wszystkie spotkania zajęć prowadzi ta sama osoba
         continue
-      for day in state.mode_days(state.classes[c.id].study_mode):
+      for day in state.mode_days(mode):
         if any(busy.units[(leaf, day)] + units > max_units for _, leaf in group_keys):
           continue
         available = state.lecturer_availability[lid].get(day, [])
@@ -156,7 +172,7 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
                          and _inside(state.room_availability[r.id].get(day, []), start, end)), None)
             if room is None:
               continue
-            s = score(day, start, end, b, lid, group_keys)
+            s = score(day, start, end, b, lid, group_keys, late_counts)
             if found is None or s < found[0]:
               found = (s, day, start, end, lid, room)
     return found
