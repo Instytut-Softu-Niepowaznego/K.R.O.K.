@@ -28,6 +28,7 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 | Reguła | Ustalenie |
 |---|---|
 | kolizje, `przerwa-miedzy-zajeciami`, `czas-przejscia` | jedna para spotkań to jedno naruszenie, także gdy dotyczy kilku grup-liści albo obu tygodni |
+| `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka | przerwę liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy ani nie wydłuża okienka, także przy wyłączonych regułach kolizji |
 | `blokady-zasobow` | spotkanie poza godzinami dnia albo poza dostępnością prowadzącego zgłaszają `godziny-dnia` i `dostepnosc-prowadzacego`, a nie ta reguła |
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |
