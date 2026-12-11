@@ -76,7 +76,10 @@ def _rules(args: RulesInput) -> dict:
     rid = find({r.id: r.id for r in config.rules} | {f: f for f in FACTS}, args.rule_id, "reguły ani faktu")
     out = rules_knowledge(config, rid) if any(r.id == rid for r in config.rules) else {"id": rid}
     if out.get("kind") == "hard":  # bez tego mały model pisze „waga: brak w danych”
-      out["weight"] = "brak: reguła twarda, każdy plan musi ją spełnić"
+      out["weight"] = ("brak: reguła twarda, każdy plan musi ją spełnić" if out["enabled"]
+                       else "brak: reguła twarda, teraz wyłączona, więc plan może ją łamać")
+    if rid == "siatka-czasu":  # fakt podaje przerwy domyślne, a wyjątki (np. krótsza przerwa po 16:00) są tylko tu
+      out["breaks"] = config.time_grid.breaks.model_dump(mode="json", by_alias=True, exclude_none=True)
     if rid in facts:  # np. czas-przejscia to reguła i fakt ze wzorem
       out["fact"] = facts[rid]
     return out

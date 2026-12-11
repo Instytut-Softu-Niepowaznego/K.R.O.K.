@@ -80,6 +80,7 @@ def test_advisor_answers_from_database_after_events(tmp_path, llm, capsys):
   assert rule["result"]["weight"] == soft.weight and rule["result"]["description"]
   assert rule["result"]["ifThen"].startswith("JEŚLI") and f"kara {soft.weight:g} ×" in rule["result"]["ifThen"]
   assert ds.config.time_grid.day_start in fact["result"]["fact"]
+  assert fact["result"]["breaks"] == ds.config.time_grid.breaks.model_dump(mode="json", by_alias=True, exclude_none=True)
   assert {r["id"]: r["weight"] for r in rules["result"]["soft"]} == {r.id: r.weight for r in ds.config.rules if r.kind == "soft"}
   assert soft.id in typo["error"]  # literówka w id daje podpowiedź zamiast pustego wyniku
   assert plan == {"error": "Nieznane narzędzie: save_plan"}
