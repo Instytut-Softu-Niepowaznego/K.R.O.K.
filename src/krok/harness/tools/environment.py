@@ -78,6 +78,11 @@ class EnvironmentInput(Args):
   room_id: str | None = Field(None, description="typ, pojemność i dostępność sali, np. P1-101")
 
 
+def _no_time(days: dict) -> bool:
+  """Brak jakiegokolwiek okna w tygodniu, np. po blokadach na cały semestr (także kilku sklejonych)."""
+  return not any(days.values())
+
+
 def _summary(ds, state, report) -> dict:
   grid = ds.config.time_grid
   travel = [(t, a, b) for a, row in state.travel.items() for b, t in row.items() if a < b]
@@ -89,7 +94,8 @@ def _summary(ds, state, report) -> dict:
                  "unitMinutes": grid.unit_minutes},
     "roomsByType": {t: {"rooms": len(rooms), "maxCapacity": rooms[0].capacity} for t, rooms in sorted(state.rooms_by_type.items())},
     "longestTravel": {"from": longest[1], "to": longest[2], "minutes": round(longest[0], 1)} if longest else None,
-    "blockedWholeSemester": {k: len(v) for k, v in state.full_semester_blocks.items()},
+    "unavailableWholeSemester": {"rooms": sum(_no_time(state.room_availability.get(r.id, {})) for r in ds.rooms),
+                                 "lecturers": sum(_no_time(state.lecturer_availability.get(x.id, {})) for x in ds.lecturers)},
     "feasibility": {"verdict": report.verdict, "errors": report.errors, "warnings": report.warnings},
   }
 
@@ -109,7 +115,7 @@ def _environment(args: EnvironmentInput) -> dict:
     out["lecturer"] = {
       "name": lec.name, "competences": lec.competences, "homeBuilding": lec.home_building_id, "maxUnitsWeekly": lec.max_units_weekly,
       "weeklyAvailability": hours(state.lecturer_availability.get(lec.id, {})),
-      "blockedWholeSemester": lec.id in state.full_semester_blocks.get("lecturers", []),
+      "unavailableWholeSemester": _no_time(state.lecturer_availability.get(lec.id, {})),
       "blocks": blocks(state, "lecturers", lec.id),
       "eligibleClasses": sum(lec.id in i.eligible for i in state.classes.values()),
     }
@@ -118,7 +124,7 @@ def _environment(args: EnvironmentInput) -> dict:
     out["room"] = {
       "building": room.building_id, "type": room.type, "capacity": room.capacity,
       "weeklyAvailability": hours(state.room_availability.get(room.id, {})),
-      "blockedWholeSemester": room.id in state.full_semester_blocks.get("rooms", []),
+      "unavailableWholeSemester": _no_time(state.room_availability.get(room.id, {})),
       "blocks": blocks(state, "rooms", room.id),
     }
   return out
@@ -140,19 +146,30 @@ class FeasibilityInput(Args):
   limit: int = Field(10, ge=1, le=20, description="ile problemów zwrócić")
 
 
+def _problem(p, needle: str) -> dict:
+  out = {"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)}
+  if needle and needle not in p.message.lower():  # filtr trafił w id spoza opisu: pokaż które, np. zajęcia kierunku
+    out["matchedIds"] = [i for i in [*p.class_ids, *p.ids] if needle in i.lower()][:3]
+  return out
+
+
 def _feasibility(args: FeasibilityInput) -> dict:
   _, _, report = perceive()
   needle = (args.contains or "").lower()
   problems = [p for p in report.problems if args.code in (None, p.code)
               and needle in " ".join([p.message, *p.class_ids, *p.ids]).lower()]
-  rooms = sorted((b for b in report.balance.rooms if b.utilization is not None), key=lambda b: -b.utilization)[:3]
-  competences = sorted(report.balance.competences, key=lambda b: -b.demand_units / max(b.limit_units, 1))[:3]
+  # Typ sali bez żadnej dostępnej sali albo kompetencja bez limitu przy niezerowym zapotrzebowaniu to najgorszy przypadek.
+  rooms = sorted((b for b in report.balance.rooms if b.demand_minutes),
+                 key=lambda b: -(b.utilization if b.utilization is not None else float("inf")))[:3]
+  competences = sorted((b for b in report.balance.competences if b.demand_units),
+                       key=lambda b: -(b.demand_units / b.limit_units if b.limit_units else float("inf")))[:3]
   return {
     "verdict": report.verdict, "errors": report.errors, "warnings": report.warnings,
     "byCode": dict(Counter(p.code for p in report.problems)),
-    "problems": [{"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)} for p in problems[:args.limit]],
+    "problems": [_problem(p, needle) for p in problems[:args.limit]],
     "matching": len(problems),
-    "busiestRooms": [{"type": b.room_type, "studyMode": b.study_mode, "utilization": round(b.utilization, 2)} for b in rooms],
+    "busiestRooms": [{"type": b.room_type, "studyMode": b.study_mode, "rooms": b.rooms,
+                      "utilization": round(b.utilization, 2) if b.utilization is not None else None} for b in rooms],
     "busiestCompetences": [{"competence": b.competence, "demandUnits": b.demand_units, "limitUnits": b.limit_units,
                             "lecturers": b.lecturers} for b in competences],
     "tightestGroup": report.balance.groups[0].model_dump(mode="json") if report.balance.groups else None,
@@ -197,6 +214,7 @@ def _quality(_: QualityInput) -> dict:
       "classesWithoutRoomIfGroupsGrow": {"growth": s["groupGrowth"]["growth"], "classes": s["groupGrowth"]["atRisk"]},
       "competencesNearAvailabilityLimit": s["availability"]["atRisk"],
       "flaggedValuesKept": s["heuristics"]["flagged"],
+      "roomsWithBadCapacity": {k: len(v) for k, v in s["roomCapacity"].items()},
       "eventsEffectiveLater": s["eventsBeforeEffectiveDate"]["takeEffectLater"],
     },
   }

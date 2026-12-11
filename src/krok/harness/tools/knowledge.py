@@ -7,8 +7,8 @@ from typing import Literal
 from pydantic import Field
 from sqlalchemy import select
 
-from krok.db import read_dataset
-from krok.db.schema import event_log
+from krok.db.schema import event_log, read_document
+from krok.model import Config
 
 from .base import Tool
 from .environment import Args, database, find, short
@@ -29,6 +29,8 @@ def _payload(raw: str):
   try:
     payload = json.loads(raw).get("payload")
   except (ValueError, AttributeError):
+    return None
+  if payload is None:
     return None
   if isinstance(payload, dict):
     payload = {k: v for k, v in payload.items() if v is not None}
@@ -69,8 +71,8 @@ def _rule(rule) -> dict:
 
 
 def _rules(args: RulesInput) -> dict:
-  with database() as engine:
-    config = read_dataset(engine).config
+  with database() as engine, engine.connect() as conn:
+    config = Config.model_validate(read_document(conn, "config"))
   if args.rule_id:
     return _rule(find({r.id: r for r in config.rules}, args.rule_id, "reguły"))
   grid = config.time_grid

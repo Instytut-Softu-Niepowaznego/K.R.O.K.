@@ -8,17 +8,17 @@ uv run krok-ask "Których zasobów brakuje na kierunku INF?"
 uv run krok-ask --db data/krok.db < pytania.txt     # pytania z wejścia, po jednym w linii
 ```
 
-Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM), `2` = brak bazy. Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
+Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM), `2` = brak bazy albo plik, który nie jest bazą po `krok-db import` (sprawdzane przed pierwszym pytaniem do modelu). Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
 
 ## Narzędzia
 
 | Narzędzie | Argumenty | Wynik |
 |---|---|---|
-| `get_environment_state` | brak | podsumowanie: liczby zasobów, budynki, siatka czasu, sale wg typu z największą pojemnością, najdłuższe przejście, blokady na cały semestr, werdykt wykonalności |
+| `get_environment_state` | brak | podsumowanie: liczby zasobów, budynki, siatka czasu, sale wg typu z największą pojemnością, najdłuższe przejście, liczba sal i prowadzących bez żadnego okna w tygodniu, werdykt wykonalności |
 | | `from_building`, `to_building` | czas przejścia w minutach |
-| | `lecturer_id` / `room_id` | kompetencje, budynek macierzysty i limit prowadzącego / budynek, typ i pojemność sali; tygodniowa dostępność po blokadach na cały semestr i lista blokad z datami, godzinami i powodem (remont, delegacja), także krótszych niż semestr |
-| `feasibility_report` | `code`, `contains`, `limit` | werdykt, liczby problemów wg kodu, pierwsze problemy (filtr po kodzie albo tekście, np. `INF`), najbardziej obciążone sale i kompetencje, najciaśniejsza grupa |
-| `data_quality_report` | brak | problemy z importu i odrzucone zdarzenia wg kategorii z przykładem, przyczyny niewykonalności, ryzyka z ograniczeń percepcji |
+| | `lecturer_id` / `room_id` | kompetencje, budynek macierzysty i limit prowadzącego / budynek, typ i pojemność sali; tygodniowa dostępność po blokadach na cały semestr (`unavailableWholeSemester`, gdy nie zostało żadne okno) i lista blokad z datami, godzinami i powodem (remont, delegacja), także krótszych niż semestr |
+| `feasibility_report` | `code`, `contains`, `limit` | werdykt, liczby problemów wg kodu, pierwsze problemy (filtr po kodzie albo tekście, np. `INF`; gdy tekst pasuje tylko do id spoza opisu, problem ma `matchedIds`), najbardziej obciążone typy sal (typ bez żadnej sali na górze) i kompetencje, najciaśniejsza grupa |
+| `data_quality_report` | brak | problemy z importu i problematyczne linie strumienia (odrzucone, duplikaty, spóźnione) wg kategorii z przykładem, przyczyny niewykonalności, ryzyka z ograniczeń percepcji L1–L6 |
 | `get_recent_events` | `limit`, `status`, `type` | liczby zdarzeń wg statusu, zastosowane zdarzenia wg typu, ostatnie zdarzenia z dziennika z treścią i powodem odrzucenia |
 | `get_rules` | brak / `rule_id` | włączone i wyłączone reguły twarde, miękkie z wagami, przerwy, prędkość marszu / jedna reguła z parametrami i wartością docelową |
 

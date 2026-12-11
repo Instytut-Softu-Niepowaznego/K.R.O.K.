@@ -7,9 +7,13 @@ import sys
 from pathlib import Path
 
 from openai import OpenAIError
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from krok.console import closed_pipe_safe, safe_output
-from krok.db import db_path
+from krok.db import connect, db_path
+from krok.db.schema import read_document
+from krok.model import Config
 
 from .agent import run_agent
 from .registry import ASK_TOOLS
@@ -29,7 +33,7 @@ Zasady:
 
 @closed_pipe_safe
 def main(argv: list[str] | None = None) -> int:
-  """Punkt wejścia `krok-ask`; zwraca 0, 1 gdy agent nie odpowiedział, 2 bez bazy."""
+  """Punkt wejścia `krok-ask`; zwraca 0, 1 gdy agent nie odpowiedział, 2 bez poprawnej bazy."""
   safe_output()
   p = argparse.ArgumentParser(prog="krok-ask", description="Doradca: pytania o otoczenie, zdarzenia i reguły (K.R.O.K. #13)")
   p.add_argument("question", nargs="*", help="pytanie; bez niego pytania z wejścia, po jednym w linii")
@@ -37,12 +41,38 @@ def main(argv: list[str] | None = None) -> int:
   args = p.parse_args(argv)
 
   path = db_path(args.db)
-  if not path.exists():
-    print(f"Brak bazy {path}. Najpierw uruchom: krok-db import <katalog z danymi>", file=sys.stderr)
+  problem = _check_db(path)
+  if problem:
+    print(problem, file=sys.stderr)
     return 2
-  os.environ["KROK_DB"] = str(path)  # narzędzia łączą się z bazą przez connect() bez argumentu
 
-  questions = [" ".join(args.question)] if args.question else (line.strip() for line in sys.stdin)
+  previous = os.environ.get("KROK_DB")
+  os.environ["KROK_DB"] = str(path)  # narzędzia łączą się z bazą przez connect() bez argumentu
+  try:
+    return _answer([" ".join(args.question)] if args.question else (line.strip() for line in sys.stdin))
+  finally:
+    if previous is None:
+      os.environ.pop("KROK_DB", None)
+    else:
+      os.environ["KROK_DB"] = previous
+
+
+def _check_db(path: Path) -> str | None:
+  """Opis problemu z bazą albo None. Sprawdzane przed pytaniem modelu, żeby nie palić wywołań LLM na złej bazie."""
+  if not path.is_file():
+    return f"Brak bazy {path}. Najpierw uruchom: krok-db import <katalog z danymi>"
+  engine = connect(path)
+  try:
+    with engine.connect() as conn:
+      Config.model_validate(read_document(conn, "config"))
+  except (SQLAlchemyError, ValidationError) as e:
+    return f"{path} nie jest bazą K.R.O.K. po krok-db import: {type(e).__name__}"
+  finally:
+    engine.dispose()
+  return None
+
+
+def _answer(questions) -> int:
   code = 0
   for question in questions:
     if not question:
@@ -53,7 +83,6 @@ def main(argv: list[str] | None = None) -> int:
       print(f"Agent nie odpowiedział: {e}", file=sys.stderr)
       code = 1
   return code
-
 
 if __name__ == "__main__":
   sys.exit(main())

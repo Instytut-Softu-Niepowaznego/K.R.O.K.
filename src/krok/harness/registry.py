@@ -17,6 +17,7 @@ ASK_TOOLS = ("get_environment_state", "feasibility_report", "data_quality_report
 def _allowed(names: Iterable[str] | None) -> dict:
   if names is None:
     return TOOLS
+  names = tuple(names)  # generator dałby pusty zestaw przy drugim przejściu
   unknown = set(names) - TOOLS.keys()
   if unknown:
     raise ValueError(f"Nieznane narzędzia: {', '.join(sorted(unknown))}")
