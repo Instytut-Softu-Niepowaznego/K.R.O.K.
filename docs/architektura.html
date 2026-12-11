@@ -304,6 +304,7 @@ header p { margin: 0; font-size: 20px; color: var(--muted); }
         <div class="box-label"><span class="nr">1</span>Zasady</div>
         <div class="item"><b>config.json</b><span>godziny, przerwy, reguły twarde i miękkie, wagi</span><i class="h-arrow to-core" aria-hidden="true"></i></div>
         <div class="item"><b>calendar.json</b><span>semestr, zjazdy, dni wolne, rektorskie, blokady</span><i class="h-arrow to-core" aria-hidden="true"></i></div>
+        <div class="item"><b>Uczenie wag</b><span>oceny planisty „A lepszy od B” → nowe wagi reguł miękkich w bazie (z --config także w config.json)</span></div>
       </div>
     </div>
 
@@ -365,11 +366,11 @@ header p { margin: 0; font-size: 20px; color: var(--muted); }
     <div class="loop a-loop">
       <i class="loop-tip" aria-hidden="true"></i>
       <div class="loop-steps">
-        <b><span class="nr">4</span>Zmieniamy zasady</b><i aria-hidden="true">←</i>
-        <b>Coś się nie podoba lub zmienia</b><i aria-hidden="true">←</i>
+        <b><span class="nr">4</span>Zmieniamy zasady · uczymy wagi</b><i aria-hidden="true">←</i>
+        <b>Coś się nie podoba lub zmienia · planista wybiera lepszy wariant</b><i aria-hidden="true">←</i>
         <b>Sprawdzamy plan i raport</b>
       </div>
-      <p><strong>Pętla zasad</strong>zasady → plan → zmiana zasad → nowy plan, bez zmian w kodzie</p>
+      <p><strong>Pętla zasad</strong>zasady → plan → zmiana zasad albo ocena planisty → nowe wagi → nowy plan, bez zmian w kodzie</p>
     </div>
 
   </div>
@@ -382,6 +383,7 @@ header p { margin: 0; font-size: 20px; color: var(--muted); }
       <div><dt>Percepcja</dt><dd>Wczytuje i czyści dane, wylicza cechy potrzebne do planowania i ustala stan otoczenia. Mówi też, czy plan w ogóle da się ułożyć.</dd></div>
       <div><dt>Baza danych</dt><dd>Jedno miejsce na dane, stan otoczenia i wersje planu. Każda wersja ma zapisane zasady, z którymi powstała, więc wersje da się porównać.</dd></div>
       <div><dt>Zasady</dt><dd>Godziny, przerwy, reguły, wagi i wyjątki kalendarza to dane w <code>config.json</code> i <code>calendar.json</code>. Nowy rodzaj reguły wymaga dopisania jego obsługi w kodzie.</dd></div>
+      <div><dt>Uczenie wag</dt><dd>Planista porównuje dwa warianty planu i wskazuje lepszy. Model Bradley–Terry uczy z tych ocen wag reguł miękkich i zapisuje je w konfiguracji w bazie, a z <code>--config</code> także w <code>config.json</code>. Każda nowa ocena przesuwa wagi o krok. Nowe plany zapisują nowe wagi w <code>rulesSnapshot</code>, a solver CP-SAT (Sprint 3) będzie ich używał w funkcji celu.</dd></div>
       <div><dt>Polecenia planisty</dt><dd>Prośby w zwykłym języku, np. o ułożenie planu albo uwzględnienie nieobecności. Trafiają do modelu głównego.</dd></div>
       <div><dt>Harness</dt><dd>Prowadzi pętlę agenta, sprawdza wynik i pilnuje warunku końca. Błędy wracają do modelu, który poprawia plan.</dd></div>
       <div><dt>Model główny</dt><dd>Rozumie prośbę, dobiera narzędzia i prowadzi pracę nad planem. Tłumaczy też wynik planiście.</dd></div>
