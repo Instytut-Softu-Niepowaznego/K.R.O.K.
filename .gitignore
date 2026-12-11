@@ -4,3 +4,4 @@ __pycache__/
 plans/
 data/generated/
 data/*.db
+data/*.feedback.jsonl
