@@ -67,7 +67,7 @@ Trafność = część z 300 par testowych (rozłącznych z uczącymi), w któryc
 | `zrownowazony` | 10 | 0,783 → 0,853 | 0,512 → 0,699 |
 | | 40 | 0,783 → 0,947 | 0,512 → 0,879 |
 
-Im dalej profil od wag domyślnych, tym więcej ocen potrzeba. Profil `malo-okienek` jest bliski konfiguracji, a `budynki-i-wieczory` daleki od niej. To jedno ziarno, więc wyniki dla kolejnych liczb ocen nie rosną równo. Krzywe uczenia uśrednione po ziarnach, podział train/test i porównanie planów wybranych przed i po uczeniu to #39.
+Im dalej profil od wag domyślnych, tym więcej ocen potrzeba. Profil `malo-okienek` jest bliski konfiguracji, a `budynki-i-wieczory` daleki od niej. To jedno ziarno, więc wyniki dla kolejnych liczb ocen nie rosną równo. Krzywe uczenia uśrednione po ziarnach, podział train/test i porównanie planów wybranych przed i po uczeniu są w [ewaluacji uczenia](uczenie-i-adaptacja.md) (#39, `krok-eval`).
 
 ## Testy
 
