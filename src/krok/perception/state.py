@@ -51,6 +51,8 @@ class EnvironmentState:
   full_semester_blocks: dict[str, list[str]]  # "rooms" / "lecturers" / "groups" → id
   # ("rooms" / "lecturers" / "groups", id) → przedziały wycięte przez blokady na cały semestr (każdego dnia)
   block_cuts: dict[tuple[str, str], list[Interval]] = field(default_factory=dict)
+  # ("rooms" / "lecturers" / "groups", id) → wszystkie blokady zasobu, także krótsze niż semestr (np. dla doradcy #13)
+  resource_blocks: dict[tuple[str, str], list[ResourceBlock]] = field(default_factory=dict)
 
   def mode_days(self, mode: str) -> list[str]:
     return self.dataset.config.time_grid.days_by_study_mode[mode]
@@ -154,10 +156,11 @@ def build_state(ds: Dataset) -> EnvironmentState:
       rooms, lecturers, group_ids = [r.id for r in ds.rooms], [lec.id for lec in ds.lecturers], [g.id for g in ds.groups]
     room_fac = {r.id: r.faculty_ids for r in ds.rooms}
     lec_fac = {lec.id: lec.faculty_ids for lec in ds.lecturers}
+    # dict.fromkeys: powtórzone id (także grupa podana razem z przodkiem) liczą się raz.
     return {
-      "rooms": [i for i in rooms if in_faculty(room_fac.get(i, []))],
-      "lecturers": [i for i in lecturers if in_faculty(lec_fac.get(i, []))],
-      "groups": [i for i in group_ids if in_faculty([group_faculty.get(i)] if group_faculty.get(i) else [])],
+      "rooms": [i for i in dict.fromkeys(rooms) if in_faculty(room_fac.get(i, []))],
+      "lecturers": [i for i in dict.fromkeys(lecturers) if in_faculty(lec_fac.get(i, []))],
+      "groups": [i for i in dict.fromkeys(group_ids) if in_faculty([group_faculty.get(i)] if group_faculty.get(i) else [])],
     }
 
   # Blokady na cały semestr działają jak brak dostępności (model domeny, „Kalendarz semestru i wyjątki”).
@@ -167,6 +170,12 @@ def build_state(ds: Dataset) -> EnvironmentState:
   # więc blokada grupy nie może trafić do prowadzącego albo sali o tym samym id.
   cuts: dict[tuple[str, str], list[Interval]] = defaultdict(list)
   apply_blocks = any(r.id == "blokady-zasobow" and r.enabled for r in ds.config.rules)
+  by_resource: dict[tuple[str, str], list[ResourceBlock]] = defaultdict(list)
+  for e in ds.calendar.exceptions:
+    if isinstance(e, ResourceBlock):
+      for key, ids in targets(e.scope).items():
+        for i in ids:
+          by_resource[(key, i)].append(e)
   for e in ds.calendar.exceptions if apply_blocks else []:
     if not isinstance(e, ResourceBlock) or not _is_full_semester(e, ds):
       continue
@@ -227,6 +236,7 @@ def build_state(ds: Dataset) -> EnvironmentState:
     group_availability=group_av,
     rooms_by_type=dict(rooms_by_type), classes=classes, leaf_groups=[g for g in ds.groups if not children[g.id]],
     ancestors=ancestors, full_semester_blocks=blocks, block_cuts=dict(cuts),
+    resource_blocks=dict(by_resource),
   )
   for info in classes.values():
     info.available = [lid for lid in info.eligible if state.can_teach(lid, info)]

@@ -19,7 +19,7 @@ Modelujemy jeden wydział: Wydział Informatyki (WJ) Politechniki Opolskiej, bud
 - Długość zajęć podawana w **jednostkach** (45 min). Godziny startu i przerwy są w formacie `HH:MM` i w minutach.
 - Wszystkie reguły, które mogą się zmienić (godziny, przerwy, dni, prędkość przejścia), siedzą w konfiguracji, nie w kodzie.
 - Implementacja modelu to pydantic w `src/krok/model/` (pola w Pythonie w `snake_case`, w JSON w `camelCase`). Zmiana modelu = zmiana tego dokumentu i `src/krok/model/` w tym samym PR. `tests/test_model.py` sprawdza, że przykłady JSON z tego dokumentu przechodzą walidację.
-- Walidator planu na tym modelu jest w `src/krok/validation/` ([opis](../etap3/walidator.md), #36). Prototyp agenta (`src/krok/harness/plan.py`, narzędzie `validate_plan`) nadal używa starego modelu, dopóki nowy walidator nie zostanie podpięty jako narzędzie agenta (#13). Ta specyfikacja obowiązuje dla nowego kodu.
+- Walidator planu na tym modelu jest w `src/krok/validation/` ([opis](../etap3/walidator.md), #36). Prototyp agenta (`src/krok/harness/plan.py`, narzędzie `validate_plan`) nadal używa starego modelu, dopóki nowy walidator nie zostanie podpięty jako narzędzie agenta (#17). Ta specyfikacja obowiązuje dla nowego kodu.
 
 ## Zasady układania
 

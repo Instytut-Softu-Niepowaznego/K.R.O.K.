@@ -22,6 +22,7 @@ krok-events = "krok.events.cli:main"
 krok-env = "krok.perception.cli:main"
 krok-quality = "krok.perception.quality_cli:main"
 krok-pool = "krok.pool.cli:main"
+krok-ask = "krok.harness.ask:main"
 krok-learn = "krok.learning.cli:main"
 
 [build-system]

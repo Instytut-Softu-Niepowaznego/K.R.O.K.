@@ -24,6 +24,7 @@ state, report = analyze(dataset)   # EnvironmentState, FeasibilityReport
 | `classes` | dla każdych zajęć: tryb studiów, najkrótszy czas spotkania, kto może je prowadzić (`eligible`: przydział na sztywno, pula albo kompetencja) i komu mieszczą się w dostępności (`available`) |
 | `leaf_groups`, `ancestors` | grupy-liście i ich przodkowie, czyli plan studenta z kryteriów |
 | `block_cuts` | przedziały wycięte przez blokady na cały semestr: (`rooms` / `lecturers` / `groups`, id) → przedziały minut każdego dnia. Walidator (#36) sprawdza nimi `blokady-zasobow` |
+| `resource_blocks` | wszystkie blokady zasobu z kalendarza, także krótsze niż semestr: (`rooms` / `lecturers` / `groups`, id) → lista `ResourceBlock`. Doradca (#13) pokazuje je przy sali i prowadzącym |
 
 `state.export()` zapisuje to do `_environment.json`.
 
