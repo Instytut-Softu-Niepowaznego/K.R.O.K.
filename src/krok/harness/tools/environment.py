@@ -149,45 +149,43 @@ class FeasibilityInput(Args):
   limit: int = Field(10, ge=1, le=20, description="ile problemów zwrócić")
 
 
-def _needles(ds, contains: str | None) -> list[str]:
-  """Szukane teksty. Id grupy obejmuje też jej podgrupy i ich zajęcia, bo problem grupy laboratoryjnej
-  nie musi wymieniać kierunku ani rocznika."""
-  if not contains:
-    return []
-  needle = contains.lower()
+def _subtree(ds, contains: str | None) -> set[str]:
+  """Id grupy podanej w filtrze, jej podgrup i ich zajęć (pusty zbiór, gdy filtr nie jest id grupy).
+  Problem grupy laboratoryjnej nie musi wymieniać kierunku ani rocznika."""
+  root = next((g.id for g in ds.groups if contains and g.id.casefold() == contains.casefold()), None)
+  if root is None:
+    return set()
   children = defaultdict(list)
   for g in ds.groups:
     if g.parent_id:
-      children[g.parent_id.lower()].append(g.id.lower())
-  if needle not in {g.id.lower() for g in ds.groups}:
-    return [needle]
-  found, todo = [], [needle]
+      children[g.parent_id].append(g.id)
+  groups, todo = set(), [root]
   while todo:
     gid = todo.pop()
-    found.append(gid)
-    todo += children[gid]
-  groups = set(found)
-  return found + [c.id.lower() for c in ds.classes if c.group_id.lower() in groups]
-
-
-def _problem(p, needles: list[str]) -> dict:
-  out = {"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)}
-  message = p.message.lower()
-  if needles and not any(n in message for n in needles):  # filtr trafił w id spoza opisu: pokaż które
-    out["matchedIds"] = [i for i in [*p.class_ids, *p.ids] if any(n in i.lower() for n in needles)][:3]
-  return out
+    if gid not in groups:  # zabezpieczenie przed cyklem w danych
+      groups.add(gid)
+      todo += children[gid]
+  return groups | {c.id for c in ds.classes if c.group_id in groups}
 
 
 def _feasibility(args: FeasibilityInput) -> dict:
   ds, _, report = perceive()
-  needles = _needles(ds, args.contains)
+  needle = (args.contains or "").casefold()
+  subtree = _subtree(ds, args.contains)
+
+  def hits(p) -> list[str]:
+    """Id problemu trafione filtrem: tekst w id albo dokładnie id z poddrzewa grupy."""
+    return [i for i in [*p.class_ids, *p.ids] if needle in i.casefold() or i in subtree]
+
   problems = [p for p in report.problems if args.code in (None, p.code)
-              and (not needles or any(n in " ".join([p.message, *p.class_ids, *p.ids]).lower() for n in needles))]
+              and (needle in p.message.casefold() or hits(p))]
   shown, used = [], 0
   for p in problems[:args.limit]:
-    item = _problem(p, needles)
+    item = {"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)}
+    if needle and needle not in p.message.casefold():  # filtr trafił w id spoza opisu: pokaż które
+      item["matchedIds"] = [short(i, 60) for i in hits(p)[:3]]
     used += len(json.dumps(item, ensure_ascii=False))
-    if shown and used > PROBLEM_CHARS:
+    if used > PROBLEM_CHARS:
       break
     shown.append(item)
   # Typ sali bez żadnej dostępnej sali albo kompetencja bez limitu przy niezerowym zapotrzebowaniu to najgorszy przypadek.
