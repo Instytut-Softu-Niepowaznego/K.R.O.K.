@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import contextmanager
 from difflib import get_close_matches
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from krok.db import connect, read_dataset
 from krok.model import to_hhmm
@@ -12,6 +12,19 @@ from krok.perception import analyze
 from krok.perception.quality import build_quality_report
 
 from .base import Tool
+
+TEXT_CHARS = 160  # długie komunikaty i treści zdarzeń są ucinane, żeby wynik zmieścił się w kontekście małego modelu
+MAX_BLOCKS = 5
+
+
+class Args(BaseModel):
+  """Argumenty narzędzia. Nieznane pole to błąd, bo inaczej literówka modelu (np. `room`) cicho daje inną odpowiedź."""
+
+  model_config = ConfigDict(extra="forbid")
+
+
+def short(text: str | None, chars: int = TEXT_CHARS) -> str | None:
+  return text if text is None or len(text) <= chars else text[:chars] + "…"
 
 
 @contextmanager
@@ -36,7 +49,10 @@ def find(items: dict, key: str, what: str):
   """Element po id albo czytelny błąd z podpowiedzią, bo mały model często myli się w id."""
   if key in items:
     return items[key]
-  hint = get_close_matches(key, list(items), n=3)
+  folded = {k.casefold(): k for k in items}
+  if key.casefold() in folded:
+    return items[folded[key.casefold()]]
+  hint = get_close_matches(key, list(items), n=3, cutoff=0.4)
   raise ValueError(f"Nie ma {what} {key!r}." + (f" Może: {', '.join(hint)}?" if hint else ""))
 
 
@@ -45,9 +61,17 @@ def hours(days: dict) -> dict[str, list[str]]:
   return {d: [f"{to_hhmm(s)}-{to_hhmm(e)}" for s, e in iv] for d, iv in days.items() if iv}
 
 
+def blocks(state, kind: str, rid: str) -> dict:
+  """Blokady zasobu z kalendarza (remont, nieobecność), także krótsze niż semestr, od najwcześniejszej."""
+  found = sorted(state.resource_blocks.get((kind, rid), []), key=lambda b: (b.from_, b.to))
+  return {"total": len(found), "items": [
+    {"from": str(b.from_), "to": str(b.to), "hours": f"{b.from_time}-{b.to_time}" if b.from_time else "cały dzień",
+     "reason": short(b.label) or None} for b in found[:MAX_BLOCKS]]}
+
+
 # --- get_environment_state ---
 
-class EnvironmentInput(BaseModel):
+class EnvironmentInput(Args):
   from_building: str | None = Field(None, description="z to_building: czas przejścia między budynkami, np. P1")
   to_building: str | None = None
   lecturer_id: str | None = Field(None, description="dostępność i kompetencje prowadzącego")
@@ -84,16 +108,18 @@ def _environment(args: EnvironmentInput) -> dict:
     lec = find({x.id: x for x in ds.lecturers}, args.lecturer_id, "prowadzącego")
     out["lecturer"] = {
       "name": lec.name, "competences": lec.competences, "homeBuilding": lec.home_building_id, "maxUnitsWeekly": lec.max_units_weekly,
-      "availability": hours(state.lecturer_availability.get(lec.id, {})),
+      "weeklyAvailability": hours(state.lecturer_availability.get(lec.id, {})),
       "blockedWholeSemester": lec.id in state.full_semester_blocks.get("lecturers", []),
+      "blocks": blocks(state, "lecturers", lec.id),
       "eligibleClasses": sum(lec.id in i.eligible for i in state.classes.values()),
     }
   if args.room_id:
     room = find({r.id: r for r in ds.rooms}, args.room_id, "sali")
     out["room"] = {
       "building": room.building_id, "type": room.type, "capacity": room.capacity,
-      "availability": hours(state.room_availability.get(room.id, {})),
+      "weeklyAvailability": hours(state.room_availability.get(room.id, {})),
       "blockedWholeSemester": room.id in state.full_semester_blocks.get("rooms", []),
+      "blocks": blocks(state, "rooms", room.id),
     }
   return out
 
@@ -101,16 +127,17 @@ def _environment(args: EnvironmentInput) -> dict:
 get_environment_state = Tool(
   "get_environment_state",
   "Stan otoczenia z bazy. Bez argumentów: podsumowanie (liczby zasobów, budynki, siatka czasu, sale wg typu, blokady, werdykt "
-  "wykonalności). Z from_building i to_building: czas przejścia w minutach. Z lecturer_id albo room_id: dostępność i opis zasobu.",
+  "wykonalności). Z from_building i to_building: czas przejścia w minutach. Z lecturer_id albo room_id: opis zasobu, "
+  "tygodniowa dostępność (po blokadach na cały semestr) i blokady z datami (remont, nieobecność).",
   EnvironmentInput, _environment)
 
 
 # --- feasibility_report ---
 
-class FeasibilityInput(BaseModel):
+class FeasibilityInput(Args):
   code: str | None = Field(None, description="tylko problemy o tym kodzie, np. brak-sali")
   contains: str | None = Field(None, description="tylko problemy, których opis lub id zawiera ten tekst, np. INF albo P2-101")
-  limit: int = Field(10, ge=1, le=50, description="ile problemów zwrócić")
+  limit: int = Field(10, ge=1, le=20, description="ile problemów zwrócić")
 
 
 def _feasibility(args: FeasibilityInput) -> dict:
@@ -123,7 +150,7 @@ def _feasibility(args: FeasibilityInput) -> dict:
   return {
     "verdict": report.verdict, "errors": report.errors, "warnings": report.warnings,
     "byCode": dict(Counter(p.code for p in report.problems)),
-    "problems": [{"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": p.message} for p in problems[:args.limit]],
+    "problems": [{"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)} for p in problems[:args.limit]],
     "matching": len(problems),
     "busiestRooms": [{"type": b.room_type, "studyMode": b.study_mode, "utilization": round(b.utilization, 2)} for b in rooms],
     "busiestCompetences": [{"competence": b.competence, "demandUnits": b.demand_units, "limitUnits": b.limit_units,
@@ -140,7 +167,7 @@ feasibility_report = Tool(
 
 # --- data_quality_report ---
 
-class QualityInput(BaseModel):
+class QualityInput(Args):
   pass
 
 
@@ -150,7 +177,7 @@ def _categories(section: dict) -> dict:
   for c in section["categories"].values():
     if c["total"]:
       example = next(iter(c["examples"].values()), [None])[0]
-      out[c["label"]] = {"total": c["total"], "byKind": c["byKind"], "example": example and example["message"]}
+      out[c["label"]] = {"total": c["total"], "byKind": c["byKind"], "example": example and short(example["message"])}
   return out
 
 

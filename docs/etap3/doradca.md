@@ -8,7 +8,7 @@ uv run krok-ask "Których zasobów brakuje na kierunku INF?"
 uv run krok-ask --db data/krok.db < pytania.txt     # pytania z wejścia, po jednym w linii
 ```
 
-Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM), `2` = brak bazy. Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
+Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM), `2` = brak bazy. Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
 
 ## Narzędzia
 
@@ -16,13 +16,13 @@ Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedzia
 |---|---|---|
 | `get_environment_state` | brak | podsumowanie: liczby zasobów, budynki, siatka czasu, sale wg typu z największą pojemnością, najdłuższe przejście, blokady na cały semestr, werdykt wykonalności |
 | | `from_building`, `to_building` | czas przejścia w minutach |
-| | `lecturer_id` / `room_id` | kompetencje, budynek macierzysty, limit i dostępność prowadzącego / budynek, typ, pojemność i dostępność sali (po blokadach) |
+| | `lecturer_id` / `room_id` | kompetencje, budynek macierzysty i limit prowadzącego / budynek, typ i pojemność sali; tygodniowa dostępność po blokadach na cały semestr i lista blokad z datami, godzinami i powodem (remont, delegacja), także krótszych niż semestr |
 | `feasibility_report` | `code`, `contains`, `limit` | werdykt, liczby problemów wg kodu, pierwsze problemy (filtr po kodzie albo tekście, np. `INF`), najbardziej obciążone sale i kompetencje, najciaśniejsza grupa |
 | `data_quality_report` | brak | problemy z importu i odrzucone zdarzenia wg kategorii z przykładem, przyczyny niewykonalności, ryzyka z ograniczeń percepcji |
-| `get_recent_events` | `limit`, `status`, `type` | liczby zdarzeń wg statusu i typu, ostatnie zdarzenia z dziennika z treścią i powodem odrzucenia |
-| `get_rules` | brak / `rule_id` | reguły twarde, miękkie z wagami, przerwy, prędkość marszu / jedna reguła z parametrami i wartością docelową |
+| `get_recent_events` | `limit`, `status`, `type` | liczby zdarzeń wg statusu, zastosowane zdarzenia wg typu, ostatnie zdarzenia z dziennika z treścią i powodem odrzucenia |
+| `get_rules` | brak / `rule_id` | włączone i wyłączone reguły twarde, miękkie z wagami, przerwy, prędkość marszu / jedna reguła z parametrami i wartością docelową |
 
-Wyniki są zagregowane i skrócone (lista do `limit`, długie teksty ucięte), bo lokalny model ma mały kontekst. Każdy wynik na danych kierunku mieści się w 2500 znakach. Zamiast osobnych narzędzi do czasu przejść, dostępności i wyjaśniania reguł są opcjonalne filtry, więc model ma do wyboru tylko 5 opisów. Złe id daje błąd z podpowiedzią najbliższych id, żeby model mógł poprawić wywołanie.
+Wyniki są zagregowane i skrócone, bo lokalny model ma mały kontekst: `limit` ma górną granicę (20 problemów, 6 zdarzeń), a długie komunikaty i treści zdarzeń są ucinane. Każdy wynik na danych kierunku z szumem, także przy największym `limit`, mieści się w 2500 znakach (pilnuje tego test). Zamiast osobnych narzędzi do czasu przejść, dostępności i wyjaśniania reguł są opcjonalne filtry, więc model ma do wyboru tylko 5 opisów. Id nie rozróżnia wielkości liter (`p1` = `P1`). Złe id daje błąd z podpowiedzią najbliższych id, a nieznany argument (np. `room` zamiast `room_id`) błąd z jego nazwą, żeby model poprawił wywołanie, zamiast dostać cicho inną odpowiedź.
 
 `get_rules` czyta reguły z konfiguracji w bazie, czyli z danych, a nie ze stałych w kodzie. Opisy semantyczne reguł (IF–THEN, wyjaśnienie dla LLM) dojdą z katalogu wiedzy w #35.
 

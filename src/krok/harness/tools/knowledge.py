@@ -4,39 +4,36 @@ import json
 from collections import Counter
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import select
 
 from krok.db import read_dataset
 from krok.db.schema import event_log
 
 from .base import Tool
-from .environment import database, find
+from .environment import Args, database, find, short
 
-TEXT_CHARS = 160  # treść i opis błędu zdarzenia, żeby lista zmieściła się w kontekście małego modelu
+EVENT_CHARS = 100  # na zdarzenie: komunikat i treść, żeby `limit` zdarzeń zmieścił się w kontekście małego modelu
 
 
 # --- get_recent_events ---
 
-class EventsInput(BaseModel):
-  limit: int = Field(5, ge=1, le=20, description="ile ostatnich zdarzeń zwrócić")
+class EventsInput(Args):
+  limit: int = Field(5, ge=1, le=6, description="ile ostatnich zdarzeń zwrócić")
   status: Literal["applied", "rejected", "duplicate"] | None = Field(None, description="tylko zdarzenia o tym statusie")
   type: str | None = Field(None, description="tylko zdarzenia tego typu, np. roomUnavailable")
 
 
-def _short(text: str | None) -> str | None:
-  return text if text is None or len(text) <= TEXT_CHARS else text[:TEXT_CHARS] + "…"
-
-
-def _payload(raw: str) -> str | None:
-  """Skrócona treść zdarzenia z surowej linii strumienia, bez pustych pól."""
+def _payload(raw: str):
+  """Treść zdarzenia z surowej linii strumienia, bez pustych pól. Za długa (np. cała nowa grupa) jest ucinana do tekstu."""
   try:
     payload = json.loads(raw).get("payload")
   except (ValueError, AttributeError):
     return None
   if isinstance(payload, dict):
     payload = {k: v for k, v in payload.items() if v is not None}
-  return _short(json.dumps(payload, ensure_ascii=False))
+  text = json.dumps(payload, ensure_ascii=False)
+  return payload if len(text) <= EVENT_CHARS else short(text, EVENT_CHARS)
 
 
 def _events(args: EventsInput) -> dict:
@@ -46,12 +43,12 @@ def _events(args: EventsInput) -> dict:
   return {
     "total": len(rows),
     "byStatus": dict(Counter(r["status"] for r in rows)),
-    "byType": dict(Counter(r["type"] for r in rows if r["status"] == "applied")),
+    "appliedByType": dict(Counter(r["type"] for r in rows if r["status"] == "applied")),
     "matching": len(picked),
     # Od najnowszego w kolejności dopisania do dziennika: odrzucone linie nie muszą mieć poprawnego timestamp.
-    "events": [{"id": r["eventId"], "timestamp": r["timestamp"], "type": r["type"], "status": r["status"],
-                "problem": r["kind"], "message": _short(r["message"]), "payload": _payload(r["raw"])}
-               for r in reversed(picked[-args.limit:])],
+    "events": [{k: v for k, v in {"id": r["eventId"], "timestamp": r["timestamp"], "type": r["type"], "status": r["status"],
+                                  "problem": r["kind"], "message": short(r["message"], EVENT_CHARS), "payload": _payload(r["raw"])}.items()
+                if v is not None} for r in reversed(picked[-args.limit:])],
   }
 
 
@@ -63,7 +60,7 @@ get_recent_events = Tool(
 
 # --- get_rules ---
 
-class RulesInput(BaseModel):
+class RulesInput(Args):
   rule_id: str | None = Field(None, description="jedna reguła z parametrami, np. czas-przejscia; bez niego lista wszystkich")
 
 
@@ -78,7 +75,8 @@ def _rules(args: RulesInput) -> dict:
     return _rule(find({r.id: r for r in config.rules}, args.rule_id, "reguły"))
   grid = config.time_grid
   return {
-    "hard": [r.id + ("" if r.enabled else " (wyłączona)") for r in config.rules if r.kind == "hard"],
+    "hard": [r.id for r in config.rules if r.kind == "hard" and r.enabled],
+    "disabledHard": [r.id for r in config.rules if r.kind == "hard" and not r.enabled],
     "soft": [{"id": r.id, "weight": r.weight, "enabled": r.enabled} for r in config.rules if r.kind == "soft"],
     "breaks": grid.breaks.model_dump(mode="json", by_alias=True, exclude_none=True),
     "walkingSpeedKmh": config.walking_speed_kmh, "routeFactor": config.route_factor,
