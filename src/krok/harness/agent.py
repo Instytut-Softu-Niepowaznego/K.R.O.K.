@@ -1,25 +1,29 @@
 import json
 import time
+from collections.abc import Iterable
 from .llm import client, MODEL
 from .registry import definitions, run_tool
 
 MAX_STEPS = 20
 
-def run_agent(system: str, user_prompt: str, finish_tool: str | None = None, max_nudges: int = 3) -> str:
-  """Pętla agenta. Jeśli podano finish_tool, agent nie może skończyć, dopóki to narzędzie nie zadziała bez błędu."""
+def run_agent(system: str, user_prompt: str, finish_tool: str | None = None, max_nudges: int = 3,
+              tools: Iterable[str] | None = None) -> str:
+  """Pętla agenta. Jeśli podano finish_tool, agent nie może skończyć, dopóki to narzędzie nie zadziała bez błędu.
+  `tools` to nazwy narzędzi z rejestru widocznych dla modelu (domyślnie wszystkie); inne kończą się błędem."""
   messages = [
     {"role": "system", "content": system},
     {"role": "user", "content": user_prompt}
   ]
 
-  tools = definitions()
+  tools = tuple(tools) if tools is not None else None
+  schemas = definitions(tools)
   finished = finish_tool is None
   nudges = 0
 
   for step in range(MAX_STEPS):
     print(f"[{step}] model myśli...", flush=True)
     t = time.time()
-    response = client.chat.completions.create(model=MODEL, messages=messages, tools=tools)
+    response = client.chat.completions.create(model=MODEL, messages=messages, tools=schemas)
     print(f"[{step}] odpowiedź po {time.time() - t:.0f}s", flush=True)
     msg = response.choices[0].message
     messages.append(msg.model_dump(exclude_none=True))
@@ -41,7 +45,7 @@ def run_agent(system: str, user_prompt: str, finish_tool: str | None = None, max
 
       try: 
         args = json.loads(call.function.arguments or "{}")
-        result = run_tool(name, args)
+        result = run_tool(name, args, tools)
       except json.JSONDecodeError as e:
         result = {"error": f"Argumenty to nie jest poprawny JSON: {e}"}
 

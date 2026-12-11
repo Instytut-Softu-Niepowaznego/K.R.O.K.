@@ -2,6 +2,7 @@ import pytest
 
 from krok.harness import agent, plan
 from krok.harness.plan import Lesson
+from fake_llm import FakeClient
 
 BUILDINGS = [
   {"name": "A", "rooms": [
@@ -62,3 +63,14 @@ class _NoLLM:
 def no_llm(monkeypatch):
   """Żaden test nie może przypadkiem wyjść do sieci."""
   monkeypatch.setattr(agent, "client", _NoLLM())
+
+
+@pytest.fixture
+def llm(monkeypatch):
+  """Instaluje atrapę LLM z podanymi odpowiedziami."""
+  def install(*replies):
+    """Podmienia klienta agenta na atrapę i ją zwraca."""
+    client = FakeClient(replies)
+    monkeypatch.setattr(agent, "client", client)
+    return client
+  return install

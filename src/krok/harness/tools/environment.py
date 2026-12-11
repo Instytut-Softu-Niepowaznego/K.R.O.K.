@@ -1,0 +1,181 @@
+"""Narzędzia doradcy (#13): stan otoczenia, wykonalność i jakość danych z bazy, w krótkiej postaci dla małego modelu."""
+
+from collections import Counter
+from contextlib import contextmanager
+from difflib import get_close_matches
+
+from pydantic import BaseModel, Field
+
+from krok.db import connect, read_dataset
+from krok.model import to_hhmm
+from krok.perception import analyze
+from krok.perception.quality import build_quality_report
+
+from .base import Tool
+
+
+@contextmanager
+def database():
+  """Silnik bazy z `KROK_DB` (albo domyślnej), zamykany po użyciu."""
+  engine = connect()
+  try:
+    yield engine
+  finally:
+    engine.dispose()
+
+
+def perceive():
+  """Dane z bazy, stan otoczenia i raport wykonalności (#10), liczone przy każdym wywołaniu, więc zawsze po zdarzeniach."""
+  with database() as engine:
+    ds = read_dataset(engine)
+  state, report = analyze(ds)
+  return ds, state, report
+
+
+def find(items: dict, key: str, what: str):
+  """Element po id albo czytelny błąd z podpowiedzią, bo mały model często myli się w id."""
+  if key in items:
+    return items[key]
+  hint = get_close_matches(key, list(items), n=3)
+  raise ValueError(f"Nie ma {what} {key!r}." + (f" Może: {', '.join(hint)}?" if hint else ""))
+
+
+def hours(days: dict) -> dict[str, list[str]]:
+  """Przedziały dostępności jako {"Pn": ["08:00-12:00"]}."""
+  return {d: [f"{to_hhmm(s)}-{to_hhmm(e)}" for s, e in iv] for d, iv in days.items() if iv}
+
+
+# --- get_environment_state ---
+
+class EnvironmentInput(BaseModel):
+  from_building: str | None = Field(None, description="z to_building: czas przejścia między budynkami, np. P1")
+  to_building: str | None = None
+  lecturer_id: str | None = Field(None, description="dostępność i kompetencje prowadzącego")
+  room_id: str | None = Field(None, description="typ, pojemność i dostępność sali, np. P1-101")
+
+
+def _summary(ds, state, report) -> dict:
+  grid = ds.config.time_grid
+  travel = [(t, a, b) for a, row in state.travel.items() for b, t in row.items() if a < b]
+  longest = max(travel, default=None)
+  return {
+    "counts": report.counts,
+    "buildings": [b.id for b in ds.buildings],
+    "timeGrid": {"daysByStudyMode": grid.days_by_study_mode, "dayStart": grid.day_start, "dayEnd": grid.day_end,
+                 "unitMinutes": grid.unit_minutes},
+    "roomsByType": {t: {"rooms": len(rooms), "maxCapacity": rooms[0].capacity} for t, rooms in sorted(state.rooms_by_type.items())},
+    "longestTravel": {"from": longest[1], "to": longest[2], "minutes": round(longest[0], 1)} if longest else None,
+    "blockedWholeSemester": {k: len(v) for k, v in state.full_semester_blocks.items()},
+    "feasibility": {"verdict": report.verdict, "errors": report.errors, "warnings": report.warnings},
+  }
+
+
+def _environment(args: EnvironmentInput) -> dict:
+  ds, state, report = perceive()
+  if not (args.from_building or args.to_building or args.lecturer_id or args.room_id):
+    return _summary(ds, state, report)
+  out = {}
+  if args.from_building or args.to_building:
+    if not (args.from_building and args.to_building):
+      raise ValueError("Czas przejścia wymaga from_building i to_building")
+    row = find(state.travel, args.from_building, "budynku")
+    out["travelMinutes"] = round(find(row, args.to_building, "budynku"), 1)
+  if args.lecturer_id:
+    lec = find({x.id: x for x in ds.lecturers}, args.lecturer_id, "prowadzącego")
+    out["lecturer"] = {
+      "name": lec.name, "competences": lec.competences, "homeBuilding": lec.home_building_id, "maxUnitsWeekly": lec.max_units_weekly,
+      "availability": hours(state.lecturer_availability.get(lec.id, {})),
+      "blockedWholeSemester": lec.id in state.full_semester_blocks.get("lecturers", []),
+      "eligibleClasses": sum(lec.id in i.eligible for i in state.classes.values()),
+    }
+  if args.room_id:
+    room = find({r.id: r for r in ds.rooms}, args.room_id, "sali")
+    out["room"] = {
+      "building": room.building_id, "type": room.type, "capacity": room.capacity,
+      "availability": hours(state.room_availability.get(room.id, {})),
+      "blockedWholeSemester": room.id in state.full_semester_blocks.get("rooms", []),
+    }
+  return out
+
+
+get_environment_state = Tool(
+  "get_environment_state",
+  "Stan otoczenia z bazy. Bez argumentów: podsumowanie (liczby zasobów, budynki, siatka czasu, sale wg typu, blokady, werdykt "
+  "wykonalności). Z from_building i to_building: czas przejścia w minutach. Z lecturer_id albo room_id: dostępność i opis zasobu.",
+  EnvironmentInput, _environment)
+
+
+# --- feasibility_report ---
+
+class FeasibilityInput(BaseModel):
+  code: str | None = Field(None, description="tylko problemy o tym kodzie, np. brak-sali")
+  contains: str | None = Field(None, description="tylko problemy, których opis lub id zawiera ten tekst, np. INF albo P2-101")
+  limit: int = Field(10, ge=1, le=50, description="ile problemów zwrócić")
+
+
+def _feasibility(args: FeasibilityInput) -> dict:
+  _, _, report = perceive()
+  needle = (args.contains or "").lower()
+  problems = [p for p in report.problems if args.code in (None, p.code)
+              and needle in " ".join([p.message, *p.class_ids, *p.ids]).lower()]
+  rooms = sorted((b for b in report.balance.rooms if b.utilization is not None), key=lambda b: -b.utilization)[:3]
+  competences = sorted(report.balance.competences, key=lambda b: -b.demand_units / max(b.limit_units, 1))[:3]
+  return {
+    "verdict": report.verdict, "errors": report.errors, "warnings": report.warnings,
+    "byCode": dict(Counter(p.code for p in report.problems)),
+    "problems": [{"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": p.message} for p in problems[:args.limit]],
+    "matching": len(problems),
+    "busiestRooms": [{"type": b.room_type, "studyMode": b.study_mode, "utilization": round(b.utilization, 2)} for b in rooms],
+    "busiestCompetences": [{"competence": b.competence, "demandUnits": b.demand_units, "limitUnits": b.limit_units,
+                            "lecturers": b.lecturers} for b in competences],
+    "tightestGroup": report.balance.groups[0].model_dump(mode="json") if report.balance.groups else None,
+  }
+
+
+feasibility_report = Tool(
+  "feasibility_report",
+  "Raport wykonalności: czy plan da się ułożyć, problemy (błąd = każdy plan złamie regułę), najbardziej obciążone sale, "
+  "kompetencje i grupa.", FeasibilityInput, _feasibility)
+
+
+# --- data_quality_report ---
+
+class QualityInput(BaseModel):
+  pass
+
+
+def _categories(section: dict) -> dict:
+  """Niepuste kategorie problemów z liczbami i jednym przykładem."""
+  out = {}
+  for c in section["categories"].values():
+    if c["total"]:
+      example = next(iter(c["examples"].values()), [None])[0]
+      out[c["label"]] = {"total": c["total"], "byKind": c["byKind"], "example": example and example["message"]}
+  return out
+
+
+def _quality(_: QualityInput) -> dict:
+  with database() as engine:
+    report = build_quality_report(engine)
+  s, f = report["sensitivity"], report["feasibility"]
+  return {
+    "records": report["records"],
+    "import": {"issues": report["imported"]["issues"], "byAction": report["imported"]["byAction"],
+               "categories": _categories(report["imported"])},
+    "events": {"lines": report["events"]["lines"], "byStatus": report["events"]["byStatus"],
+               "categories": _categories(report["events"])},
+    "feasibilityCauses": {"verdict": f["verdict"], "errors": f["errors"], **f["causes"]},
+    "risks": {
+      "travelErrorMinutes": s["coordinates"]["travelErrorMinutes"],
+      "classesWithoutRoomIfGroupsGrow": {"growth": s["groupGrowth"]["growth"], "classes": s["groupGrowth"]["atRisk"]},
+      "competencesNearAvailabilityLimit": s["availability"]["atRisk"],
+      "flaggedValuesKept": s["heuristics"]["flagged"],
+      "eventsEffectiveLater": s["eventsBeforeEffectiveDate"]["takeEffectLater"],
+    },
+  }
+
+
+data_quality_report = Tool(
+  "data_quality_report",
+  "Raport jakości danych: problemy z importu i odrzucone zdarzenia (braki, błędy, duplikaty), przyczyny niewykonalności "
+  "i ryzyka wynikające z ograniczeń percepcji.", QualityInput, _quality)

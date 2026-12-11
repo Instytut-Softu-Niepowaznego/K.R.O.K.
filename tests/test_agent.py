@@ -1,68 +1,12 @@
 import itertools
-import json
-from types import SimpleNamespace
 
 import pytest
-from openai.types.chat import ChatCompletionMessage
-from openai.types.chat.chat_completion_message_function_tool_call import (
-  ChatCompletionMessageFunctionToolCall as ToolCall,
-  Function,
-)
 
 import krok.harness.tools.save_plan as save_plan_module
-from krok.harness import agent
 from krok.harness.agent import MAX_STEPS, run_agent
+from fake_llm import call, text
 
 pytestmark = pytest.mark.usefixtures("test_data")
-
-
-def text(content):
-  """Odpowiedź modelu samym tekstem."""
-  return ChatCompletionMessage(role="assistant", content=content)
-
-
-def call(name, arguments):
-  """Odpowiedź modelu z wywołaniem narzędzia; arguments to dict albo surowy tekst."""
-  raw = arguments if isinstance(arguments, str) else json.dumps(arguments)
-  return ChatCompletionMessage(role="assistant", tool_calls=[
-    ToolCall(id="call-1", type="function", function=Function(name=name, arguments=raw)),
-  ])
-
-
-class FakeClient:
-  """Odtwarza zapisane odpowiedzi modelu i pamięć wysłanych wiadomości."""
-
-  def __init__(self, replies):
-    """Zapamiętuje kolejne odpowiedzi modelu."""
-    self.replies = iter(replies)
-    self.calls = 0
-    self.messages = []
-    self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
-
-  def create(self, model, messages, tools):
-    """Zwraca następną odpowiedź i zapamiętuje wysłane wiadomości."""
-    self.calls += 1
-    self.messages = messages
-    return SimpleNamespace(choices=[SimpleNamespace(message=next(self.replies))])
-
-  def tool_results(self):
-    """Wyniki narzędzi wysłane do modelu w ostatnim wywołaniu."""
-    return [json.loads(m["content"]) for m in self.messages if m["role"] == "tool"]
-
-  def nudges(self):
-    """Ponaglenia agenta, czyli wiadomości użytkownika po pierwszej."""
-    return [m for m in self.messages if m["role"] == "user"][1:]
-
-
-@pytest.fixture
-def llm(monkeypatch):
-  """Instaluje atrapę LLM z podanymi odpowiedziami."""
-  def install(*replies):
-    """Podmienia klienta agenta na atrapę i ją zwraca."""
-    client = FakeClient(replies)
-    monkeypatch.setattr(agent, "client", client)
-    return client
-  return install
 
 
 @pytest.fixture
