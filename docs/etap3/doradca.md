@@ -8,7 +8,7 @@ uv run krok-ask "Których zasobów brakuje na kierunku INF?"
 uv run krok-ask --db data/krok.db < pytania.txt     # pytania z wejścia, po jednym w linii
 ```
 
-Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM), `2` = brak bazy albo plik, który nie jest bazą po `krok-db import` (sprawdzane przed pierwszym pytaniem do modelu). Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
+Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM, pusta odpowiedź), `2` = brak bazy albo plik, który nie jest bazą po `krok-db import` (sprawdzane przed pierwszym pytaniem do modelu). Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
 
 ## Narzędzia
 

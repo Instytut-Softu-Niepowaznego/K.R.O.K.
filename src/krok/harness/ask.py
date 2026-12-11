@@ -78,7 +78,10 @@ def _answer(questions) -> int:
     if not question:
       continue
     try:
-      print(run_agent(SYSTEM, question, tools=ASK_TOOLS), flush=True)
+      answer = run_agent(SYSTEM, question, tools=ASK_TOOLS)
+      if not answer.strip():
+        raise RuntimeError("pusta odpowiedź modelu")
+      print(answer, flush=True)
     except (RuntimeError, OpenAIError) as e:
       print(f"Agent nie odpowiedział: {e}", file=sys.stderr)
       code = 1
