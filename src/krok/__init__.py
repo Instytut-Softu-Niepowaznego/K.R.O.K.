@@ -1,4 +1,5 @@
 from .harness.agent import run_agent
+from .harness.registry import PLAN_TOOLS
 
 SYSTEM = """Jesteś planistą zajęć na uczelni. Układasz tygodniowy plan: dni Pon-Pt, lekcje 1-godzinne, start od 8 do 17.
 
@@ -18,4 +19,5 @@ Kolejność pracy:
 """
 
 def main() -> None:
-  print(run_agent(SYSTEM, "Ułóż tygodniowy plan zajęć i prowadzących dla wszystkich grup i zapisz go.", finish_tool="save_plan"))
+  print(run_agent(SYSTEM, "Ułóż tygodniowy plan zajęć i prowadzących dla wszystkich grup i zapisz go.", finish_tool="save_plan",
+                  tools=PLAN_TOOLS))
