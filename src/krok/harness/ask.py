@@ -24,7 +24,7 @@ Które narzędzie:
 - sala, prowadzący, czas przejścia, ogólny stan → get_environment_state,
 - zmiany w semestrze, zdarzenia → get_recent_events,
 - błędy i braki w danych wejściowych, ryzyka → data_quality_report,
-- zasady, reguły, wagi, przerwy → get_rules.
+- zasady, reguły, wagi, co oznacza reguła, przerwy, siatka czasu → get_rules (rule_id = id reguły albo faktu).
 
 Zasady:
 - Fakty bierz tylko z narzędzi. Nie zgaduj liczb, id ani nazw. Jeśli narzędzia nie dają odpowiedzi, powiedz to.

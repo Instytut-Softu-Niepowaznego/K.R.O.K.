@@ -1,4 +1,4 @@
-"""Narzędzia doradcy (#13): ostatnie zdarzenia z dziennika w bazie i reguły z konfiguracji."""
+"""Narzędzia doradcy (#13): ostatnie zdarzenia z dziennika w bazie i reguły z konfiguracji z opisami z bazy wiedzy (#35)."""
 
 import json
 from collections import Counter
@@ -8,6 +8,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from krok.db.schema import event_log, read_document
+from krok.knowledge import FACTS, domain_facts, rules_knowledge
 from krok.model import Config
 
 from .base import Tool
@@ -63,31 +64,35 @@ get_recent_events = Tool(
 # --- get_rules ---
 
 class RulesInput(Args):
-  rule_id: str | None = Field(None, description="jedna reguła z parametrami, np. czas-przejscia; bez niego lista wszystkich")
-
-
-def _rule(rule) -> dict:
-  return rule.model_dump(mode="json", by_alias=True, exclude_none=True)
+  rule_id: str | None = Field(None, description="jedna reguła (np. czas-przejscia) albo fakt (np. siatka-czasu); "
+                                                 "bez niego lista reguł i faktów")
 
 
 def _rules(args: RulesInput) -> dict:
   with database() as engine, engine.connect() as conn:
     config = Config.model_validate(read_document(conn, "config"))
+  facts = domain_facts(config)
   if args.rule_id:
-    return _rule(find({r.id: r for r in config.rules}, args.rule_id, "reguły"))
-  grid = config.time_grid
+    rid = find({r.id: r.id for r in config.rules} | {f: f for f in FACTS}, args.rule_id, "reguły ani faktu")
+    out = rules_knowledge(config, rid) if any(r.id == rid for r in config.rules) else {"id": rid}
+    if rid in facts:  # np. czas-przejscia to reguła i fakt ze wzorem
+      out["fact"] = facts[rid]
+    return out
+  # Lista bez powtórzeń `kind` przy każdej regule, żeby zmieściła się w kontekście małego modelu.
+  listed = rules_knowledge(config)
   return {
-    "hard": [r.id for r in config.rules if r.kind == "hard" and r.enabled],
-    "disabledHard": [r.id for r in config.rules if r.kind == "hard" and not r.enabled],
-    "soft": [{"id": r.id, "weight": r.weight, "enabled": r.enabled} for r in config.rules if r.kind == "soft"],
-    "breaks": grid.breaks.model_dump(mode="json", by_alias=True, exclude_none=True),
-    "walkingSpeedKmh": config.walking_speed_kmh, "routeFactor": config.route_factor,
-    "note": "Reguły twarde musi spełnić każdy plan. Miękkie są karane w funkcji celu: waga × wartość. "
-            "Szczegóły i parametry jednej reguły: rule_id.",
+    "hard": [{"id": r["id"], "name": r.get("name")} for r in listed["hard"] if r["enabled"]],
+    "disabledHard": [r["id"] for r in listed["hard"] if not r["enabled"]],
+    "soft": [{k: v for k, v in r.items() if k != "kind"} for r in listed["soft"]],
+    "objective": facts["funkcja-celu"],
+    "facts": {f: FACTS[f].name for f in FACTS if f != "funkcja-celu"},
+    "note": "Znaczenie, postać JEŚLI–TO z aktualnymi wartościami i parametry reguły albo treść faktu: rule_id.",
   }
 
 
 get_rules = Tool(
   "get_rules",
-  "Zasady układania z konfiguracji w bazie: reguły twarde i miękkie z wagami, przerwy, prędkość marszu. "
-  "Z rule_id: jedna reguła z parametrami i wartością docelową.", RulesInput, _rules)
+  "Zasady układania z konfiguracji w bazie i ich znaczenie. Bez argumentów: reguły twarde, miękkie z wagami i lista "
+  "faktów (siatka czasu i przerwy, tygodnie A/B, hierarchia grup, wyjątki kalendarza, czas przejścia). Z rule_id: "
+  "opis reguły, postać JEŚLI–TO z aktualnymi wartościami, waga, parametry i wartość docelowa albo treść faktu.",
+  RulesInput, _rules)
