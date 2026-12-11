@@ -7,13 +7,10 @@ import sys
 from pathlib import Path
 
 from openai import OpenAIError
-from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from krok.console import closed_pipe_safe, safe_output
-from krok.db import connect, db_path
-from krok.db.schema import read_document
-from krok.model import Config
+from krok.db import connect, db_path, read_dataset
 
 from .agent import run_agent
 from .registry import ASK_TOOLS
@@ -23,7 +20,7 @@ Odpowiadasz na pytania o stan otoczenia (sale, prowadzący, budynki, czasy przej
 jakość danych, zdarzenia w semestrze i zasady układania planu.
 
 Które narzędzie:
-- braki zasobów, czy plan da się ułożyć, problemy kierunku lub grupy → feasibility_report (contains = np. INF albo id grupy),
+- braki zasobów, czy plan da się ułożyć, problemy kierunku lub grupy → feasibility_report (contains = np. INF albo id grupy; obejmuje też jej podgrupy i zajęcia),
 - sala, prowadzący, czas przejścia, ogólny stan → get_environment_state,
 - zmiany w semestrze, zdarzenia → get_recent_events,
 - błędy i braki w danych wejściowych, ryzyka → data_quality_report,
@@ -31,7 +28,8 @@ Które narzędzie:
 
 Zasady:
 - Fakty bierz tylko z narzędzi. Nie zgaduj liczb, id ani nazw. Jeśli narzędzia nie dają odpowiedzi, powiedz to.
-- Gdy narzędzie zwróci błąd z podpowiedzią id albo argumentu, od razu wywołaj je ponownie z poprawką. Nie pytaj użytkownika.
+- Gdy narzędzie zwróci błąd z podpowiedzią argumentu, od razu wywołaj je ponownie z poprawką. Nie pytaj użytkownika.
+- Gdy podanego id nie ma, napisz to wprost. Dane podobnego id możesz podać tylko z wyraźną informacją, którego id dotyczą.
 - Nie proponuj dalszych kroków i nie zadawaj pytań, tylko odpowiedz.
 - Odpowiadaj krótko, po polsku, z liczbami i id z wyników narzędzi.
 /no_think
@@ -70,9 +68,8 @@ def _check_db(path: Path) -> str | None:
     return f"Brak bazy {path}. Najpierw uruchom: krok-db import <katalog z danymi>"
   engine = connect(path)
   try:
-    with engine.connect() as conn:
-      Config.model_validate(read_document(conn, "config"))
-  except (SQLAlchemyError, ValidationError) as e:
+    read_dataset(engine)  # te same tabele i dokumenty, które czytają narzędzia
+  except (SQLAlchemyError, ValueError) as e:  # ValueError: ValidationError i zepsuty JSON w dokumencie
     return f"{path} nie jest bazą K.R.O.K. po krok-db import: {type(e).__name__}"
   finally:
     engine.dispose()

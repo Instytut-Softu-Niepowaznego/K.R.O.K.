@@ -156,10 +156,11 @@ def build_state(ds: Dataset) -> EnvironmentState:
       rooms, lecturers, group_ids = [r.id for r in ds.rooms], [lec.id for lec in ds.lecturers], [g.id for g in ds.groups]
     room_fac = {r.id: r.faculty_ids for r in ds.rooms}
     lec_fac = {lec.id: lec.faculty_ids for lec in ds.lecturers}
+    # dict.fromkeys: powtórzone id (także grupa podana razem z przodkiem) liczą się raz.
     return {
-      "rooms": [i for i in rooms if in_faculty(room_fac.get(i, []))],
-      "lecturers": [i for i in lecturers if in_faculty(lec_fac.get(i, []))],
-      "groups": [i for i in group_ids if in_faculty([group_faculty.get(i)] if group_faculty.get(i) else [])],
+      "rooms": [i for i in dict.fromkeys(rooms) if in_faculty(room_fac.get(i, []))],
+      "lecturers": [i for i in dict.fromkeys(lecturers) if in_faculty(lec_fac.get(i, []))],
+      "groups": [i for i in dict.fromkeys(group_ids) if in_faculty([group_faculty.get(i)] if group_faculty.get(i) else [])],
     }
 
   # Blokady na cały semestr działają jak brak dostępności (model domeny, „Kalendarz semestru i wyjątki”).

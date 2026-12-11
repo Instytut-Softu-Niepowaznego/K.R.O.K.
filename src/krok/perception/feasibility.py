@@ -379,7 +379,9 @@ class _Checker:
                    (*SCHEDULED, "godziny-dnia"))
       if worst:
         balances.append(worst)
-    balances.sort(key=lambda b: -b.required_minutes / b.available_minutes if b.available_minutes else 0)
+    # Grupa bez żadnego czasu przy niezerowym zapotrzebowaniu jest najgorsza, więc idzie na początek.
+    balances.sort(key=lambda b: -b.required_minutes / b.available_minutes if b.available_minutes
+                  else (float("-inf") if b.required_minutes else 0))
     return balances[:20]
 
   # --- kalendarz ---

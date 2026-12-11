@@ -1,6 +1,7 @@
 """Narzędzia doradcy (#13): stan otoczenia, wykonalność i jakość danych z bazy, w krótkiej postaci dla małego modelu."""
 
-from collections import Counter
+import json
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from difflib import get_close_matches
 
@@ -15,6 +16,7 @@ from .base import Tool
 
 TEXT_CHARS = 160  # długie komunikaty i treści zdarzeń są ucinane, żeby wynik zmieścił się w kontekście małego modelu
 MAX_BLOCKS = 5
+PROBLEM_CHARS = 1500  # łączny limit listy problemów, bo nawet krótkie komunikaty przy limit=20 zapychają kontekst
 
 
 class Args(BaseModel):
@@ -114,7 +116,7 @@ def _environment(args: EnvironmentInput) -> dict:
   if args.lecturer_id:
     lec = find({x.id: x for x in ds.lecturers}, args.lecturer_id, "prowadzącego")
     out["lecturer"] = {
-      "name": lec.name, "competences": lec.competences, "homeBuilding": lec.home_building_id, "maxUnitsWeekly": lec.max_units_weekly,
+      "id": lec.id, "name": lec.name, "competences": lec.competences, "homeBuilding": lec.home_building_id, "maxUnitsWeekly": lec.max_units_weekly,
       "weeklyAvailability": hours(state.lecturer_availability.get(lec.id, {})),
       "unavailableWholeSemester": _no_time(state.lecturer_availability.get(lec.id, {})),
       "blocks": blocks(state, "lecturers", lec.id),
@@ -123,7 +125,7 @@ def _environment(args: EnvironmentInput) -> dict:
   if args.room_id:
     room = find({r.id: r for r in ds.rooms}, args.room_id, "sali")
     out["room"] = {
-      "building": room.building_id, "type": room.type, "capacity": room.capacity,
+      "id": room.id, "building": room.building_id, "type": room.type, "capacity": room.capacity,
       "weeklyAvailability": hours(state.room_availability.get(room.id, {})),
       "unavailableWholeSemester": _no_time(state.room_availability.get(room.id, {})),
       "blocks": blocks(state, "rooms", room.id),
@@ -147,18 +149,47 @@ class FeasibilityInput(Args):
   limit: int = Field(10, ge=1, le=20, description="ile problemów zwrócić")
 
 
-def _problem(p, needle: str) -> dict:
+def _needles(ds, contains: str | None) -> list[str]:
+  """Szukane teksty. Id grupy obejmuje też jej podgrupy i ich zajęcia, bo problem grupy laboratoryjnej
+  nie musi wymieniać kierunku ani rocznika."""
+  if not contains:
+    return []
+  needle = contains.lower()
+  children = defaultdict(list)
+  for g in ds.groups:
+    if g.parent_id:
+      children[g.parent_id.lower()].append(g.id.lower())
+  if needle not in {g.id.lower() for g in ds.groups}:
+    return [needle]
+  found, todo = [], [needle]
+  while todo:
+    gid = todo.pop()
+    found.append(gid)
+    todo += children[gid]
+  groups = set(found)
+  return found + [c.id.lower() for c in ds.classes if c.group_id.lower() in groups]
+
+
+def _problem(p, needles: list[str]) -> dict:
   out = {"code": p.code, "severity": p.severity, "rule": p.rule_id, "message": short(p.message)}
-  if needle and needle not in p.message.lower():  # filtr trafił w id spoza opisu: pokaż które, np. zajęcia kierunku
-    out["matchedIds"] = [i for i in [*p.class_ids, *p.ids] if needle in i.lower()][:3]
+  message = p.message.lower()
+  if needles and not any(n in message for n in needles):  # filtr trafił w id spoza opisu: pokaż które
+    out["matchedIds"] = [i for i in [*p.class_ids, *p.ids] if any(n in i.lower() for n in needles)][:3]
   return out
 
 
 def _feasibility(args: FeasibilityInput) -> dict:
-  _, _, report = perceive()
-  needle = (args.contains or "").lower()
+  ds, _, report = perceive()
+  needles = _needles(ds, args.contains)
   problems = [p for p in report.problems if args.code in (None, p.code)
-              and needle in " ".join([p.message, *p.class_ids, *p.ids]).lower()]
+              and (not needles or any(n in " ".join([p.message, *p.class_ids, *p.ids]).lower() for n in needles))]
+  shown, used = [], 0
+  for p in problems[:args.limit]:
+    item = _problem(p, needles)
+    used += len(json.dumps(item, ensure_ascii=False))
+    if shown and used > PROBLEM_CHARS:
+      break
+    shown.append(item)
   # Typ sali bez żadnej dostępnej sali albo kompetencja bez limitu przy niezerowym zapotrzebowaniu to najgorszy przypadek.
   rooms = sorted((b for b in report.balance.rooms if b.demand_minutes),
                  key=lambda b: -(b.utilization if b.utilization is not None else float("inf")))[:3]
@@ -167,7 +198,7 @@ def _feasibility(args: FeasibilityInput) -> dict:
   return {
     "verdict": report.verdict, "errors": report.errors, "warnings": report.warnings,
     "byCode": dict(Counter(p.code for p in report.problems)),
-    "problems": [_problem(p, needle) for p in problems[:args.limit]],
+    "problems": shown,
     "matching": len(problems),
     "busiestRooms": [{"type": b.room_type, "studyMode": b.study_mode, "rooms": b.rooms,
                       "utilization": round(b.utilization, 2) if b.utilization is not None else None} for b in rooms],
