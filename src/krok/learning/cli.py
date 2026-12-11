@@ -17,7 +17,7 @@ from krok.pool.pool import PlanPool
 from .model import ONLINE_L2, Preference, fit, kendall_tau, pairwise_accuracy, scales
 from .simulate import ProfileError, judge, load_profiles, sample_pairs
 from .store import (StoreError, check_pool, feedback_lines, feedback_path, prepare_config_file, read_config, read_feedback,
-                    replace_file, soft_weights, write_weights)
+                    replace_file, separator, soft_weights, write_weights)
 
 
 def _table(columns: dict[str, dict[str, float]]) -> str:
@@ -37,22 +37,48 @@ def _rescaled(target: dict[str, float], like: dict[str, float], spread: dict[str
 
 def _save(engine, db: Path, args, weights, prefs, source: str) -> None:
   """Najpierw sprawdza wszystko, co może się nie udać (plik config.json, historia ocen), dopiero potem zapisuje.
-  Zapis bazy idzie na końcu transakcji po plikach, więc błąd zapisu pliku nie zostawia wag zmienionych w bazie."""
+  Baza, config.json i historia zmieniają się razem: zapis bazy zatwierdza się na końcu, a gdy cokolwiek się nie uda,
+  pliki wracają do stanu sprzed zapisu."""
   history = feedback_path(db)
   read_feedback(history)  # zepsuta historia: błąd przed zapisem, a nie po nim
   config_text = prepare_config_file(args.config, weights) if args.config else None
-  lines = feedback_lines(prefs, source, str(args.pool))
+  old_config = args.config.read_text(encoding="utf-8") if args.config else None
+  old_size = history.stat().st_size if history.exists() else None
+  lines = separator(history) + feedback_lines(prefs, source, str(args.pool))
   try:
-    with engine.begin() as conn, history.open("a", encoding="utf-8") as f:
+    with engine.begin() as conn:
       write_weights(conn, weights)
       if config_text is not None:
         replace_file(args.config, config_text)
-      f.write(lines)  # ostatni: po nim transakcja bazy zatwierdza się już tylko przez commit
-  except OSError as e:
-    raise StoreError(f"Nie można dopisać ocen do {history}: {e}") from e
+      with history.open("a", encoding="utf-8") as f:
+        f.write(lines)
+  except BaseException as e:
+    _restore(args.config, old_config, history, old_size)
+    if isinstance(e, OSError):
+      raise StoreError(f"Nie można dopisać ocen do {history}: {e}") from e
+    raise
   count = sum(1 for line in history.read_text(encoding="utf-8").splitlines() if line.strip())
   print(f"\nZapisano wagi do bazy {db}" + (f" i {args.config}" if args.config else "")
         + f", historia ocen: {history} ({count} ocen)")
+
+
+def _restore(config: Path | None, old_config: str | None, history: Path, old_size: int | None) -> None:
+  """Pliki jak przed nieudanym zapisem (baza wycofuje się sama, bo transakcja nie doszła do commita).
+  Każdy plik osobno: błąd przy jednym nie zostawia drugiego zmienionego. Taki błąd tylko zgłasza, a dalej leci
+  pierwotny wyjątek zapisu."""
+  try:
+    if old_config is not None:
+      replace_file(config, old_config)
+  except StoreError as e:
+    print(f"Nie udało się przywrócić {config}: {e}", file=sys.stderr)
+  try:
+    if old_size is None:
+      history.unlink(missing_ok=True)
+    elif history.exists():
+      with history.open("r+b") as f:
+        f.truncate(old_size)
+  except OSError as e:
+    print(f"Nie udało się przywrócić historii {history}: {e}", file=sys.stderr)
 
 
 def _simulate(args, engine, db, config, vectors, spread) -> int:
