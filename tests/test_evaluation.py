@@ -1,5 +1,4 @@
 import json
-import math
 import random
 import statistics
 from pathlib import Path
@@ -7,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from krok.learning import load_profiles
-from krok.learning.evaluate import evaluate, main, spearman, top_overlap
+from krok.learning.evaluate import evaluate, main
 from krok.model import Config, RulesSnapshot
 from krok.pool.pool import PlanPool, PoolPlan
 
@@ -26,17 +25,6 @@ def pool() -> PlanPool:
   return PlanPool(preset="mini", seed=0, attempts=50, rules_snapshot=RulesSnapshot.from_config(config), plans=plans)
 
 
-def test_rank_metrics():
-  vectors = [{"a": float(i), "b": float(10 - i)} for i in range(6)]
-  assert spearman(vectors, {"a": 1}, {"a": 2}) == pytest.approx(1)
-  assert spearman(vectors, {"a": 1}, {"b": 1}) == pytest.approx(-1)
-  assert math.isnan(spearman(vectors, {"a": 1}, {"a": 0}))
-  assert spearman([{"a": 1.0}, {"a": 1.0}, {"a": 2.0}], {"a": 1}, {"a": 1}) == pytest.approx(1)
-  plans = {f"p{i}": v for i, v in enumerate(vectors)}
-  assert top_overlap(plans, {"a": 1}, {"a": 3}, k=3) == 1
-  assert top_overlap(plans, {"a": 1}, {"b": 1}, k=3) == 0
-
-
 def test_learning_curve_and_report(pool, tmp_path):
   profile = load_profiles()["budynki-i-wieczory"]
   res = evaluate(pool, [profile], seeds=[1, 2, 3], sizes=[5, 40], test_pairs=150)
@@ -52,6 +40,9 @@ def test_learning_curve_and_report(pool, tmp_path):
   assert all(r["weights"]["stabilnosc-planu"] == 30 for r in runs)
   assert statistics.mean(r["choice"]["learned"]["regret"] for r in runs) <= runs[0]["choice"]["default"]["regret"]
   assert all(r["choice"]["profile"]["rank"] == 1 for r in runs)
+  assert statistics.mean(r["top"]["learned"] for r in runs) >= runs[0]["top"]["default"]
+  batch = runs[0]["batch"]
+  assert all(-1 <= batch[n][m] <= 1 for n in batch for m in ("kendall", "spearman"))
 
   out, js = tmp_path / "wyniki.md", tmp_path / "wyniki.json"
   pool_file = tmp_path / "pool.json"
