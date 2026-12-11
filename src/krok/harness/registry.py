@@ -39,5 +39,7 @@ def run_tool(name: str, raw_args: dict, names: Iterable[str] | None = None):
     return {"result": tool.run(tool.input.model_validate(raw_args))}
   except ValidationError as e:
     return {"error": str(e)}
+  except ValueError as e:  # błędy argumentów od narzędzi (np. złe id) piszemy dla modelu, bez nazwy wyjątku
+    return {"error": str(e)}
   except Exception as e:
     return {"error": repr(e)}

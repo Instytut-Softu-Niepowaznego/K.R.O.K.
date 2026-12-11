@@ -53,7 +53,8 @@ def find(items: dict, key: str, what: str):
   if key.casefold() in folded:
     return items[folded[key.casefold()]]
   hint = get_close_matches(key, list(items), n=3, cutoff=0.4)
-  raise ValueError(f"Nie ma {what} {key!r}." + (f" Może: {', '.join(hint)}?" if hint else ""))
+  raise ValueError(f"Nie ma {what} {key!r}." + (f" Wywołaj narzędzie ponownie z poprawnym id, np. {hint[0]!r}"
+                                               + (f" (inne podobne: {', '.join(hint[1:])})" if hint[1:] else "") if hint else ""))
 
 
 def hours(days: dict) -> dict[str, list[str]]:
