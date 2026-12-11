@@ -75,6 +75,8 @@ def _rules(args: RulesInput) -> dict:
   if args.rule_id:
     rid = find({r.id: r.id for r in config.rules} | {f: f for f in FACTS}, args.rule_id, "reguły ani faktu")
     out = rules_knowledge(config, rid) if any(r.id == rid for r in config.rules) else {"id": rid}
+    if out.get("kind") == "hard":  # bez tego mały model pisze „waga: brak w danych”
+      out["weight"] = "brak: reguła twarda, każdy plan musi ją spełnić"
     if rid in facts:  # np. czas-przejscia to reguła i fakt ze wzorem
       out["fact"] = facts[rid]
     return out
