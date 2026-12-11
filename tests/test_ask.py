@@ -50,6 +50,7 @@ def test_advisor_answers_from_database_after_events(tmp_path, llm, capsys):
     call("get_rules", {}),
     call("get_rules", {"rule_id": soft.id}),
     call("get_rules", {"rule_id": soft.id + "x"}),
+    call("get_rules", {"rule_id": "siatka-czasu"}),
     call("save_plan", {"lessons": []}),
     text("odpowiedź"),
   )
@@ -59,7 +60,7 @@ def test_advisor_answers_from_database_after_events(tmp_path, llm, capsys):
   assert [t["function"]["name"] for t in client.tools] == list(ASK_TOOLS)
   results = client.tool_results()
   assert all(len(json.dumps(r, ensure_ascii=False)) <= MAX_RESULT_CHARS for r in results)
-  summary, details, wrong_arg, feasibility, by_field, quality, events, rules, rule, typo, plan = results
+  summary, details, wrong_arg, feasibility, by_field, quality, events, rules, rule, typo, fact, plan = results
   _, report = analyze(ds)
 
   assert summary["result"]["counts"] == report.counts
@@ -75,7 +76,11 @@ def test_advisor_answers_from_database_after_events(tmp_path, llm, capsys):
   assert quality["result"]["import"]["issues"] > 0
   assert events["result"]["matching"] == stats["rejected"] > len(events["result"]["events"]) == 6
   assert all(e["status"] == "rejected" and e["message"] for e in events["result"]["events"])
-  assert rule["result"]["weight"] == soft.weight
+  # Opis z bazy wiedzy (#35) z wartościami z bazy, nie z pliku: waga i parametry w postaci JEŚLI–TO.
+  assert rule["result"]["weight"] == soft.weight and rule["result"]["description"]
+  assert rule["result"]["ifThen"].startswith("JEŚLI") and f"kara {soft.weight:g} ×" in rule["result"]["ifThen"]
+  assert ds.config.time_grid.day_start in fact["result"]["fact"]
+  assert fact["result"]["breaks"] == ds.config.time_grid.breaks.model_dump(mode="json", by_alias=True, exclude_none=True)
   assert {r["id"]: r["weight"] for r in rules["result"]["soft"]} == {r.id: r.weight for r in ds.config.rules if r.kind == "soft"}
   assert soft.id in typo["error"]  # literówka w id daje podpowiedź zamiast pustego wyniku
   assert plan == {"error": "Nieznane narzędzie: save_plan"}

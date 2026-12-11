@@ -24,7 +24,10 @@ Które narzędzie:
 - sala, prowadzący, czas przejścia, ogólny stan → get_environment_state,
 - zmiany w semestrze, zdarzenia → get_recent_events,
 - błędy i braki w danych wejściowych, ryzyka → data_quality_report,
-- zasady, reguły, wagi, przerwy → get_rules.
+- lista zasad i wag → get_rules bez argumentów,
+- co oznacza reguła, jej waga i parametry → get_rules z rule_id = id reguły (np. czas-przejscia),
+- przerwy, godziny zajęć → get_rules z rule_id = siatka-czasu; tygodnie A/B → tygodnie-ab.
+Pytanie o kilka rzeczy: wywołaj narzędzie dla każdej z nich.
 
 Zasady:
 - Fakty bierz tylko z narzędzi. Nie zgaduj liczb, id ani nazw. Jeśli narzędzia nie dają odpowiedzi, powiedz to.
