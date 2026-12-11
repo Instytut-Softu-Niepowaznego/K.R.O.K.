@@ -82,7 +82,7 @@ def _rules(args: RulesInput) -> dict:
   listed = rules_knowledge(config)
   return {
     "hard": [{"id": r["id"], "name": r.get("name")} for r in listed["hard"] if r["enabled"]],
-    "disabledHard": [r["id"] for r in listed["hard"] if not r["enabled"]],
+    "disabledHard": [{"id": r["id"], "name": r.get("name")} for r in listed["hard"] if not r["enabled"]],
     "soft": [{k: v for k, v in r.items() if k != "kind"} for r in listed["soft"]],
     "objective": facts["funkcja-celu"],
     "facts": {f: FACTS[f].name for f in FACTS if f != "funkcja-celu"},
