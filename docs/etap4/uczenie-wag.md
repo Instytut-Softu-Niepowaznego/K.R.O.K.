@@ -3,7 +3,9 @@
 Planista porównuje dwa plany i wskazuje lepszy. Z takich ocen system uczy wag `weight` reguł miękkich w konfiguracji, bez zmian w kodzie. Funkcja celu z [kryteriów](../etap1/kryteria.md) zostaje ta sama: koszt planu = `sum(weight * value)`, mniejszy = lepszy. Zmieniają się tylko liczby w `config.json`, więc solver (#17) i walidator (#36) od razu oceniają plany nowymi wagami.
 
 ```bash
-uv run krok-pool --preset mini                                        # pula planów z #37
+uv run krok-gen --preset mini                                         # dane → data/generated/mini
+uv run krok-db import data/generated/mini                             # baza data/krok.db z wagami startowymi
+uv run krok-pool --data data/generated/mini                           # pula planów z #37 → data/generated/pool-mini.json
 uv run krok-learn simulate --pool data/generated/pool-mini.json --profile malo-okienek --pairs 40   # tylko raport
 uv run krok-learn simulate --pool data/generated/pool-mini.json --profile malo-okienek --apply      # zapis wag
 uv run krok-learn prefer mini-007 mini-031 --pool data/generated/pool-mini.json                     # jedna ocena
@@ -49,9 +51,9 @@ Ograniczenia:
 
 ## Gdzie co jest
 
-- **Wagi:** dokument `config` w bazie. Opcjonalnie `--config plik` zapisuje je też do `config.json`, np. danych źródłowych, żeby przetrwały ponowny `krok-db import`. Plik musi mieć wszystkie uczone reguły jako włączone reguły miękkie. Zmienia się na miejscu przez plik tymczasowy, a reszta konfiguracji zostaje bez zmian. Wagi są zaokrąglane do 4 cyfr znaczących.
-- **Historia ocen:** `<baza>.feedback.jsonl` obok bazy (dla `data/krok.db` to `data/krok.feedback.jsonl`), a nie w bazie, bo `write_dataset` przy imporcie czyści całą bazę. Każda baza ma własną historię. Każda linia ma czas, źródło (`cli` albo `sim:<profil>`), ścieżkę puli i pełne wektory metryk obu planów, więc nie zależy od pliku puli.
-- **Kolejność zapisu:** najpierw sprawdzane jest wszystko, co może się nie udać: pula, `--config` i historia. Potem w jednej transakcji bazy zapisywane są `config.json` i historia, a baza zatwierdza się na końcu. Błąd na którymkolwiek etapie kończy się kodem 2 i nie zmienia wag w bazie.
+- **Wagi:** dokument `config` w bazie. Opcjonalnie `--config plik` zapisuje je też do `config.json`, np. danych źródłowych, żeby przetrwały ponowny `krok-db import`. Plik musi mieć wszystkie uczone reguły jako włączone reguły miękkie. Zmienia się na miejscu przez plik tymczasowy, a reszta konfiguracji zostaje bez zmian. Zmienione wagi są zaokrąglane do 4 cyfr znaczących, a wagi reguł pominiętych w uczeniu zostają dokładnie takie jak były.
+- **Historia ocen:** `<baza>.feedback.jsonl` obok bazy (dla `data/krok.db` to `data/krok.feedback.jsonl`), a nie w bazie, bo `write_dataset` przy imporcie czyści całą bazę. Każda baza ma własną historię. Każda linia ma czas, źródło (`cli` albo `sim:<profil>`), ścieżkę puli i pełne wektory metryk obu planów, więc nie zależy od pliku puli. Historia bez nowej linii na końcu (np. po ręcznej edycji) dostaje ją przed nowymi ocenami.
+- **Kolejność zapisu:** najpierw sprawdzane jest wszystko, co może się nie udać: pula, `--config` i historia. Potem w jednej transakcji bazy zapisywane są `config.json` i historia, a baza zatwierdza się na końcu. Błąd na którymkolwiek etapie kończy się kodem 2: baza się wycofuje, a `config.json` i historia wracają do stanu sprzed zapisu.
 - **Profile symulowanych planistów:** `src/krok/learning/profiles.toml`. To ukryte wagi w jednostkach surowych i szum `noise`: omylny planista wybiera tańszy plan z prawdopodobieństwem σ(Δkoszt / (noise × rozrzut kosztów)). Profile to dane eksperymentów (#39), a nie zasady układania.
 
 ## Wyniki (pula `mini`, seed 42, `krok-learn simulate --seed 1`)

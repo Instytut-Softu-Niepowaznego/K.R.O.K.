@@ -107,7 +107,7 @@ def test_stale_pool_or_wrong_config_file_change_nothing(setup):
   pool = json.loads((tmp_path / "pool.json").read_text(encoding="utf-8"))
   pool["rulesSnapshot"]["timeGrid"]["unitMinutes"] = 60  # metryki puli liczone przy innej siatce czasu
   (tmp_path / "stale.json").write_text(json.dumps(pool), encoding="utf-8")
-  (tmp_path / "other.json").write_text(json.dumps({**json.loads((tmp_path / "src" / "config.json").read_text()),
+  (tmp_path / "other.json").write_text(json.dumps({**json.loads((tmp_path / "src" / "config.json").read_text(encoding="utf-8")),
                                                    "rules": []}), encoding="utf-8")
   a, b = list(vectors)[:2]
 

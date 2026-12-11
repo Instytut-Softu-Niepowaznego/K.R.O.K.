@@ -51,8 +51,9 @@ def _round(w: float) -> float:
 
 
 def _set_weights(config: dict, weights: dict[str, float]) -> dict:
+  """Zaokrągla tylko zmienione wagi: wagi reguł pominiętych w uczeniu zostają dokładnie takie jak były."""
   for rule in config["rules"]:
-    if rule["id"] in weights:
+    if rule["id"] in weights and weights[rule["id"]] != rule.get("weight"):
       rule["weight"] = _round(weights[rule["id"]])
   return config
 
@@ -106,11 +107,21 @@ def feedback_lines(prefs: list[Preference], source: str, pool: str) -> str:
                  for p in prefs)
 
 
+def separator(path: Path) -> str:
+  """Nowa linia przed dopisaniem, gdy historia (np. edytowana ręcznie) nie kończy się znakiem nowej linii."""
+  if not path.exists() or not path.stat().st_size:
+    return ""
+  with path.open("rb") as f:
+    f.seek(-1, os.SEEK_END)
+    return "" if f.read(1) == b"\n" else "\n"
+
+
 def append_feedback(path: Path, prefs: list[Preference], source: str, pool: str) -> None:
   """Dopisuje oceny do historii."""
   try:
+    text = separator(path) + feedback_lines(prefs, source, pool)
     with path.open("a", encoding="utf-8") as f:
-      f.write(feedback_lines(prefs, source, pool))
+      f.write(text)
   except OSError as e:
     raise StoreError(f"Nie można dopisać ocen do {path}: {e}") from e
 
