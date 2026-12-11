@@ -84,7 +84,7 @@ uv run krok-eval --pool data/generated/pool-mini.json --seeds 20 --out wyniki.md
 | | 20 | 0,877 ± 0,060 | 0,753 ± 0,122 | 0,890 ± 0,097 |
 | | 40 | **0,936 ± 0,021** | **0,876 ± 0,045** | **0,970 ± 0,019** |
 
-Górna granica trafności to trafność samych ukrytych wag profilu na tych samych parach: 0,974 (`malo-okienek`), 0,976 (`budynki-i-wieczory`) i 0,978 (`zrownowazony`). Planista jest omylny, więc wyżej nie da się dojść. Po 40 ocenach system odrabia 78–90% różnicy między wagami domyślnymi a tą granicą.
+Punktem odniesienia jest trafność samych ukrytych wag profilu na tych samych parach: 0,974 (`malo-okienek`), 0,976 (`budynki-i-wieczory`) i 0,978 (`zrownowazony`). Planista jest omylny, więc ukryte wagi też mylą się na części par. To nie jest twarda granica: inne wagi mogą przypadkiem trafić w zaszumione oceny lepiej. Po 40 ocenach system odrabia 78–90% różnicy między wagami domyślnymi a tym punktem odniesienia.
 
 ### Krzywa uczenia: adaptacja po jednej ocenie
 
@@ -102,7 +102,7 @@ Te same 40 ocen podawane po jednej, każda ocena poprawia bieżące wagi (tak dz
 | | 10 | 0,815 ± 0,044 | 0,629 ± 0,088 | 0,795 ± 0,076 |
 | | 40 | 0,906 ± 0,032 | 0,801 ± 0,066 | 0,930 ± 0,041 |
 
-Pełne wartości dla 5 i 20 ocen daje `krok-eval`. Adaptacja przyrostowa jest trochę wolniejsza od uczenia na wszystkich ocenach naraz, bo silniejsza kara `ONLINE_L2` celowo ogranicza zmianę wag po jednej ocenie (jedna przypadkowa ocena nie może przewrócić konfiguracji). Wszystkie krzywe rosną monotonicznie, czyli każda porcja nowych ocen poprawia wagi.
+Pełne wartości dla 5 i 20 ocen daje `krok-eval`. Adaptacja przyrostowa jest trochę wolniejsza od uczenia na wszystkich ocenach naraz, bo silniejsza kara `ONLINE_L2` celowo ogranicza zmianę wag po jednej ocenie (jedna przypadkowa ocena nie może przewrócić konfiguracji). Średnie po ziarnach rosną z każdą porcją ocen. Dla pojedynczego ziarna tak być nie musi: przy omylnym planiście kolejna porcja ocen może chwilowo pogorszyć wynik.
 
 ### Plan wybrany przed i po uczeniu (40 ocen)
 
@@ -142,11 +142,11 @@ W nawiasie ukryte wagi profilu w skali wag systemu (ta sama suma `waga × rozrzu
 | `pozne-zajecia` | 2 | 0,632 (0,478) | 5,75 (6,01) | 2,62 (2,63) |
 | `stabilnosc-planu` | 30 | 30 | 30 | 30 |
 
-Wagi przesuwają się w stronę ukrytych wag każdego profilu: `budynki-i-wieczory` dostaje 3× większą wagę przejść i prawie 3× większą wagę późnych zajęć, a `zrownowazony` ponad 5× większą wagę budynku macierzystego. Wagi reguł słabo widocznych w puli (`najdluzsze-okienko` jest 0 w 33 z 80 planów i koreluje z `okienka-studentow`) zbliżają się do celu wolniej, bo prior trzyma je bliżej wartości startowej. Ranking planów, a więc decyzje systemu, jest jednak już prawie zgodny z profilem (ρ ≥ 0,97).
+Wagi przesuwają się w stronę ukrytych wag każdego profilu: `budynki-i-wieczory` dostaje 3× większą wagę przejść i prawie 3× większą wagę późnych zajęć, a `zrownowazony` ponad 5× większą wagę budynku macierzystego. Nie każda waga zbliża się do ukrytej: dla `malo-okienek` waga `najdluzsze-okienko` spada z 60 do 49,2, choć ukryta wynosi 71,7. Ta reguła jest słabo widoczna w puli (0 w 33 z 80 planów) i koreluje z `okienka-studentow`, więc model przenosi część kary na okienka (1,42 przy ukrytej 1,43). Dlatego porównujemy rankingi planów, a nie pojedyncze wagi. Ranking planów, a więc decyzje systemu, jest jednak już prawie zgodny z profilem (ρ ≥ 0,97).
 
 ### Wnioski
 
-- Uczenie działa: dla wszystkich trzech profili trafność, τ i ρ rosną z każdą porcją ocen, a po 40 ocenach trafność jest 0,94–0,96 przy granicy 0,97–0,98.
+- Uczenie działa: dla wszystkich trzech profili średnie trafność, τ i ρ rosną z każdą porcją ocen, a po 40 ocenach trafność jest 0,94–0,96 przy 0,97–0,98 dla ukrytych wag profilu.
 - Im dalej preferencje planisty od wag domyślnych, tym większy zysk: dla `budynki-i-wieczory` τ rośnie z 0,39 do 0,92, dla `malo-okienek` z 0,86 do 0,96.
 - Już 10–20 porównań daje większość poprawy. Kilkanaście kliknięć planisty wystarcza, żeby system zaczął wybierać plany zgodne z jego preferencjami.
 - Ograniczenia: wyniki pochodzą od symulowanych planistów o liniowej funkcji kosztu (takiej samej postaci jak model), więc prawdziwy planista może dawać gorsze dopasowanie. Pula `mini` ma tylko 80 planów i plan dominujący większość innych, więc porównanie najlepszego planu jest mało czułe. Testy z ludźmi i plany z solvera to Sprint 3.
@@ -158,17 +158,17 @@ Jak system wykorzystuje nowe dane i informację zwrotną:
 1. Planista porównuje dwa warianty: `krok-learn prefer <lepszy> <gorszy> --pool …` (w Sprincie 3 wybór w interfejsie, #19).
 2. Ocena trafia do historii `<baza>.feedback.jsonl` z pełnymi wektorami metryk obu planów.
 3. Model robi jeden krok uczenia od bieżących wag (`ONLINE_L2`), więc każda ocena przesuwa wagi o krok, bez przeuczenia na pojedynczej ocenie.
-4. Nowe wagi trafiają do dokumentu `config` w bazie i opcjonalnie do `config.json`. Nie zmienia się żaden kod.
-5. Kolejne układanie planu i każda walidacja używają już nowych wag.
+4. Nowe wagi trafiają do dokumentu `config` w bazie, a z `--config` także do `config.json`. Bez `--config` ponowny `krok-db import` przywraca wagi z pliku. Nie zmienia się żaden kod.
+5. Nowe plany zapisują nowe wagi w `rulesSnapshot`. Plany ułożone wcześniej zachowują wagi, z którymi powstały.
 
-Krzywe uczenia z adaptacją przyrostową pokazują, że ta pętla zbiega do preferencji planisty. Wsadowo (`krok-learn simulate --apply`) można też przeliczyć wagi z wielu ocen naraz.
+Krzywe uczenia z adaptacją przyrostową pokazują, że ta pętla zbliża wagi do preferencji planisty. `krok-learn simulate --apply` nie przelicza historii planisty: uczy się na nowych ocenach symulowanych i zapisuje je razem z wagami, więc służy tylko do eksperymentów. Przeliczenie wag z zapisanej historii ocen da się na razie zrobić tylko z Pythona (`fit(read_feedback(feedback_path(baza)), wagi_startowe, scales(...))`). Polecenia CLI do tego jeszcze nie ma.
 
 ## Wykorzystanie wag przez system
 
 | Komponent | Wykorzystanie |
 |---|---|
-| Walidator (#36) | liczy koszt planu `sum(weight × wartość)` z wagami z `rulesSnapshot`, więc plan zapisany po uczeniu pamięta wagi, z którymi powstał |
-| Solver CP-SAT (#17, Sprint 3) | funkcja celu to `sum(weight × wartość)` reguł miękkich z tej samej konfiguracji: wyuczone wagi wprost zmieniają, który plan solver uzna za optymalny |
+| Walidator (#36) | liczy wartości reguł miękkich (wektor metryk), z którego powstaje koszt `sum(weight × wartość)`. Sam walidator wag nie używa, a plan zapisuje wagi, z którymi powstał, w `rulesSnapshot` |
+| Solver CP-SAT (#17, Sprint 3, jeszcze go nie ma) | funkcja celu będzie `sum(weight × wartość)` reguł miękkich z tej samej konfiguracji, więc wyuczone wagi zmienią, który plan solver uzna za optymalny |
 | Interfejs i decyzje (#18, #19, Sprint 3) | planista wybiera lepszy z dwóch wariantów, co jest kolejną oceną dla uczenia. Model decyzyjny może rozstrzygać między poprawnymi wariantami według wyuczonych wag |
 | Agent LLM (#13) | narzędzie `get_rules` pokazuje aktualne wagi, więc agent wyjaśnia planiście, co system teraz ceni bardziej |
 | Uczenie przy przeplanowaniu | po zdarzeniu z otoczenia pula wariantów zmienia się, a historia ocen zostaje, więc wagi można przeliczyć na nowych planach |

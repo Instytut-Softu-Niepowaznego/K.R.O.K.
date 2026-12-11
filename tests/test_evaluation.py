@@ -50,7 +50,7 @@ def test_learning_curve_and_report(pool, tmp_path):
   args = ["--pool", str(pool_file), "--seeds", "2", "--sizes", "5,10", "--test-pairs", "100"]
   assert main([*args, "--profile", "zrownowazony", "--out", str(out), "--json", str(js)]) == 0
   text = out.read_text(encoding="utf-8")
-  for section in ("Krzywa uczenia", "Górna granica", "Plan wybrany", "Wagi po uczeniu"):
+  for section in ("Krzywa uczenia", "Trafność wag profilu", "Plan wybrany", "Wagi po uczeniu"):
     assert section in text
   assert list(json.loads(js.read_text(encoding="utf-8"))["profiles"]) == ["zrownowazony"]
   assert main([*args, "--profile", "nie-ma"]) == 2

@@ -60,7 +60,7 @@ def _choice(ids: list[str], vectors: dict[str, SoftMetrics], weights: dict[str, 
 def top_overlap(vectors: dict[str, SoftMetrics], weights: dict[str, float], truth: dict[str, float], k: int = TOP) -> float:
   def top(w):
     return set(sorted(vectors, key=lambda i: (cost(vectors[i], w), i))[:k])
-  return len(top(weights) & top(truth)) / k
+  return len(top(weights) & top(truth)) / min(k, len(vectors))
 
 
 def rescaled(truth: dict[str, float], like: dict[str, float], spread: dict[str, float]) -> dict[str, float]:
@@ -95,7 +95,7 @@ def run_seed(profile: Profile, vectors: dict[str, SoftMetrics], defaults: dict[s
     if i in sizes:
       online[i] = scores(w)
   return {
-    "seed": seed, "batch": batch, "online": online, "ceiling": scores(profile.weights)["accuracy"],
+    "seed": seed, "batch": batch, "online": online, "oracle": scores(profile.weights)["accuracy"],
     "weights": learned[max(sizes)],
     "top": {"default": top_overlap(vectors, defaults, profile.weights),
             "learned": top_overlap(vectors, learned[max(sizes)], profile.weights)},
@@ -110,7 +110,7 @@ def evaluate(pool: PlanPool, profiles: list[Profile], seeds: list[int], sizes=SI
   defaults = soft_weights(pool.rules_snapshot)
   spread = scales(list(vectors.values()))
   return {
-    "pool": {"preset": pool.preset, "seed": pool.seed, "plans": len(vectors)},
+    "pool": {"preset": pool.preset, "seed": pool.seed, "plans": len(vectors)}, "top": min(TOP, len(vectors)),
     "seeds": seeds, "sizes": list(sizes), "testPairs": test_pairs, "defaults": defaults, "spread": spread,
     "profiles": {p.name: {"description": p.description, "noise": p.noise, "weights": p.weights,
                           "runs": [run_seed(p, vectors, defaults, s, sizes, test_pairs) for s in seeds]}
@@ -153,19 +153,21 @@ def report(res: dict) -> str:
     for name, runs in runs_by.items():
       out += _curve(name, runs, sizes, mode)
     out.append("")
-  out += ["### Górna granica trafności", "",
-          "Trafność ukrytych wag profilu na tych samych parach testowych. Planista jest omylny, więc to najwyższa trafność możliwa do osiągnięcia.", "",
+  out += ["### Trafność wag profilu (punkt odniesienia)", "",
+          "Trafność ukrytych wag profilu na tych samych parach testowych. Planista jest omylny, więc ukryte wagi też "
+          "mylą się na części par. Inne wagi mogą przypadkiem trafić w zaszumione oceny lepiej, więc to punkt "
+          "odniesienia, a nie granica.", "",
           "| Profil | Szum | Trafność wag profilu |", "|---|---|---|"]
   for name, p in res["profiles"].items():
-    out.append(f"| `{name}` | {_num(p['noise'])} | {_ms([r['ceiling'] for r in p['runs']])} |")
-  n = max(sizes)
+    out.append(f"| `{name}` | {_num(p['noise'])} | {_ms([r['oracle'] for r in p['runs']])} |")
+  n, top = max(sizes), res["top"]
   out += ["", f"### Plan wybrany przed i po uczeniu ({n} ocen)", "",
           "Plan wybrany = najtańszy plan puli według wag. Pozycja i strata są liczone kosztem według ukrytych wag "
           "profilu: pozycja 1 to plan najlepszy dla planisty, strata 0 to plan najlepszy, 1 to najgorszy w puli.", "",
-          f"Wspólne top {TOP} = część {TOP} najtańszych planów według wag, która jest też wśród {TOP} najlepszych "
+          f"Wspólne top {top} = część {top} najtańszych planów według wag, która jest też wśród {top} najlepszych "
           "dla profilu.", "",
           f"| Profil | Pozycja: domyślne | Pozycja: po uczeniu | Strata: domyślne | Strata: po uczeniu | "
-          f"Wspólne top {TOP}: domyślne | Wspólne top {TOP}: po uczeniu |",
+          f"Wspólne top {top}: domyślne | Wspólne top {top}: po uczeniu |",
           "|---|---|---|---|---|---|---|"]
   for name, runs in runs_by.items():
     d, l = [r["choice"]["default"] for r in runs], [r["choice"]["learned"] for r in runs]
@@ -196,6 +198,16 @@ def report(res: dict) -> str:
       cells.append(f"{learned} ({_num(truths[name][r], 3)})" if r in truths[name] else learned)
     out.append(f"| `{r}` | {_num(res['defaults'][r], 4)} | " + " | ".join(cells) + " |")
   return "\n".join(out) + "\n"
+
+
+def _json_safe(value):
+  if isinstance(value, float) and value != value:
+    return None
+  if isinstance(value, dict):
+    return {k: _json_safe(v) for k, v in value.items()}
+  if isinstance(value, list):
+    return [_json_safe(v) for v in value]
+  return value
 
 
 # --- CLI ---
@@ -239,11 +251,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{e}. Zmniejsz --sizes albo --test-pairs.", file=sys.stderr)
     return 2
   text = report(res)
-  print(text)
   if args.out:
     args.out.write_text(text, encoding="utf-8")
   if args.json:
-    args.json.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    args.json.write_text(json.dumps(_json_safe(res), ensure_ascii=False, indent=1, allow_nan=False), encoding="utf-8")
+  print(text)
   return 0
 
 
