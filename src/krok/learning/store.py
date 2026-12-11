@@ -2,16 +2,17 @@
 
 import datetime as dt
 import json
+import os
 from pathlib import Path
 
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from krok.db.schema import read_document, write_document
 from krok.model import Config, RulesSnapshot, dump_json
 
 from .model import Preference
 
-FEEDBACK_FILE = "feedback.jsonl"
+FEEDBACK_SUFFIX = ".feedback.jsonl"
 
 
 class StoreError(ValueError):
@@ -28,13 +29,21 @@ def read_config(engine: Engine) -> Config:
     return Config.model_validate(read_document(conn, "config"))
 
 
+def _without_weights(snapshot: RulesSnapshot) -> dict:
+  """Zasady bez wag i wartości docelowych: od reszty (siatka czasu, przerwy, parametry reguł, prędkość marszu)
+  zależą metryki planów, od wag i `target` nie."""
+  data = snapshot.model_dump(mode="json")
+  for rule in data["rules"]:
+    rule.pop("weight", None)
+    rule.pop("target", None)
+  return data
+
+
 def check_pool(config: Config, snapshot: RulesSnapshot) -> None:
-  """Metryki puli zależą od parametrów reguł, ale nie od wag. Inne parametry albo zestaw reguł = pula nieaktualna."""
-  def shape(rules):
-    return {r.id: (r.kind, r.enabled, r.params, r.target) for r in rules if r.kind == "soft"}
-  if shape(config.rules) != shape(snapshot.rules):
-    raise StoreError("Reguły miękkie w bazie mają inne parametry niż w puli. Zbuduj pulę od nowa (krok-pool) "
-                     "na danych z tą konfiguracją.")
+  """Pula z innymi zasadami niż w bazie ma nieaktualne metryki: uczenie na niej dałoby złe wagi."""
+  if _without_weights(RulesSnapshot.from_config(config)) != _without_weights(snapshot):
+    raise StoreError("Zasady w bazie (siatka czasu, przerwy, reguły albo ich parametry) są inne niż w puli. "
+                     "Zbuduj pulę od nowa (krok-pool) na danych z tą konfiguracją.")
 
 
 def _round(w: float) -> float:
@@ -48,46 +57,74 @@ def _set_weights(config: dict, weights: dict[str, float]) -> dict:
   return config
 
 
-def write_weights(engine: Engine, weights: dict[str, float]) -> None:
-  """Zapisuje wagi do dokumentu `config` w bazie. Reszta konfiguracji zostaje bez zmian."""
-  with engine.begin() as conn:
-    config = _set_weights(read_document(conn, "config"), weights)
-    Config.model_validate(config)
-    write_document(conn, "config", config)
+def write_weights(conn: Connection, weights: dict[str, float]) -> None:
+  """Zapisuje wagi do dokumentu `config` w bazie (w transakcji wywołującego). Reszta konfiguracji bez zmian."""
+  config = _set_weights(read_document(conn, "config"), weights)
+  Config.model_validate(config)
+  write_document(conn, "config", config)
 
 
-def write_config_file(path: Path, weights: dict[str, float]) -> None:
-  """Zapisuje wagi do pliku config.json (np. źródła danych przed ponownym importem)."""
+def prepare_config_file(path: Path, weights: dict[str, float]) -> str:
+  """Nowa treść pliku config.json z wagami. Sprawdza plik przed zapisem czegokolwiek, żeby zły plik nie zostawił
+  wag zmienionych tylko w bazie. Plik musi mieć każdą uczoną regułę jako włączoną regułę miękką."""
   try:
     config = json.loads(path.read_text(encoding="utf-8"))
+    missing = set(weights) - set(soft_weights(Config.model_validate(config)))
     Config.model_validate(_set_weights(config, weights))
-  except (OSError, ValueError, KeyError, TypeError) as e:
+  except (OSError, ValueError, KeyError, TypeError) as e:  # UnicodeDecodeError i ValidationError to ValueError
     raise StoreError(f"Nie można zaktualizować {path}: {e}") from e
-  path.write_text(dump_json(config), encoding="utf-8")
+  if missing:
+    raise StoreError(f"{path} nie ma włączonych reguł miękkich: {', '.join(sorted(missing))}. Podaj config.json "
+                     "danych zaimportowanych do tej bazy.")
+  return dump_json(config)
+
+
+def replace_file(path: Path, text: str) -> None:
+  """Zapis przez plik tymczasowy: przerwany zapis nie zostawia uciętego config.json."""
+  tmp = path.with_name(path.name + ".tmp")
+  try:
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+  except OSError as e:
+    tmp.unlink(missing_ok=True)
+    raise StoreError(f"Nie można zapisać {path}: {e}") from e
+
 
 
 def feedback_path(db: Path) -> Path:
-  """Historia ocen leży obok bazy, a nie w niej: import danych (`write_dataset`) czyści całą bazę."""
-  return db.with_name(FEEDBACK_FILE)
+  """Historia ocen leży obok bazy (`krok.db` → `krok.feedback.jsonl`), a nie w niej: import danych
+  (`write_dataset`) czyści całą bazę. Każda baza ma własną historię."""
+  return db.with_suffix(FEEDBACK_SUFFIX)
+
+
+def feedback_lines(prefs: list[Preference], source: str, pool: str) -> str:
+  """Oceny jako linie historii. Każda linia ma wektory metryk, więc nie zależy od pliku puli."""
+  now = dt.datetime.now().isoformat(timespec="seconds")
+  return "".join(json.dumps({"timestamp": now, "source": source, "pool": pool,
+                             "better": {"planId": p.better_id, "metrics": p.better},
+                             "worse": {"planId": p.worse_id, "metrics": p.worse}}, ensure_ascii=False) + "\n"
+                 for p in prefs)
 
 
 def append_feedback(path: Path, prefs: list[Preference], source: str, pool: str) -> None:
-  """Dopisuje oceny do historii. Każda linia ma wektory metryk, więc nie zależy od pliku puli."""
-  now = dt.datetime.now().isoformat(timespec="seconds")
-  path.parent.mkdir(parents=True, exist_ok=True)
-  with path.open("a", encoding="utf-8") as f:
-    for p in prefs:
-      f.write(json.dumps({"timestamp": now, "source": source, "pool": pool,
-                          "better": {"planId": p.better_id, "metrics": p.better},
-                          "worse": {"planId": p.worse_id, "metrics": p.worse}}, ensure_ascii=False) + "\n")
+  """Dopisuje oceny do historii."""
+  try:
+    with path.open("a", encoding="utf-8") as f:
+      f.write(feedback_lines(prefs, source, pool))
+  except OSError as e:
+    raise StoreError(f"Nie można dopisać ocen do {path}: {e}") from e
 
 
 def read_feedback(path: Path) -> list[Preference]:
   """Cała historia ocen (pusta, gdy pliku nie ma)."""
   if not path.exists():
     return []
+  try:
+    text = path.read_text(encoding="utf-8")
+  except (OSError, UnicodeDecodeError) as e:
+    raise StoreError(f"Nie można odczytać historii ocen {path}: {e}") from e
   out = []
-  for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+  for n, line in enumerate(text.splitlines(), 1):
     if not line.strip():
       continue
     try:

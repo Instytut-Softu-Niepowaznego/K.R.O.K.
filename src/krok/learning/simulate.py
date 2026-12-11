@@ -7,6 +7,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib.resources import files
 from itertools import combinations
+from pathlib import Path
 
 from krok.model import SoftMetrics
 
@@ -27,7 +28,7 @@ class ProfileError(ValueError):
 
 def load_profiles(path=None) -> dict[str, Profile]:
   """Profile z `profiles.toml` w pakiecie albo z podanego pliku."""
-  source = path or files("krok.learning") / "profiles.toml"
+  source = Path(path) if path else files("krok.learning") / "profiles.toml"
   try:
     data = tomllib.loads(source.read_text(encoding="utf-8"))
     return {name: Profile(name, p.get("description", ""), {k: float(v) for k, v in p["weights"].items()},
@@ -37,8 +38,9 @@ def load_profiles(path=None) -> dict[str, Profile]:
 
 
 def sample_pairs(ids: list[str], count: int, rng: random.Random, exclude: set = frozenset()) -> list[tuple[str, str]]:
-  """`count` różnych par planów (bez par z `exclude`), w losowej kolejności."""
-  pool = [p for p in combinations(sorted(ids), 2) if p not in exclude]
+  """`count` różnych par planów (bez par z `exclude`, w dowolnej kolejności planów), w losowej kolejności."""
+  excluded = {tuple(sorted(p)) for p in exclude}
+  pool = [p for p in combinations(sorted(ids), 2) if p not in excluded]
   if count > len(pool):
     raise ValueError(f"Pula ma tylko {len(pool)} wolnych par planów, a potrzeba {count}")
   return [p if rng.random() < 0.5 else (p[1], p[0]) for p in rng.sample(pool, count)]

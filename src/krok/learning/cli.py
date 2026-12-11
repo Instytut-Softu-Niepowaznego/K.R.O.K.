@@ -16,8 +16,8 @@ from krok.pool.pool import PlanPool
 
 from .model import ONLINE_L2, Preference, fit, kendall_tau, pairwise_accuracy, scales
 from .simulate import ProfileError, judge, load_profiles, sample_pairs
-from .store import (StoreError, append_feedback, check_pool, feedback_path, read_config, read_feedback, soft_weights,
-                    write_config_file, write_weights)
+from .store import (StoreError, check_pool, feedback_lines, feedback_path, prepare_config_file, read_config, read_feedback,
+                    replace_file, soft_weights, write_weights)
 
 
 def _table(columns: dict[str, dict[str, float]]) -> str:
@@ -36,12 +36,23 @@ def _rescaled(target: dict[str, float], like: dict[str, float], spread: dict[str
 
 
 def _save(engine, db: Path, args, weights, prefs, source: str) -> None:
-  write_weights(engine, weights)
-  if args.config:
-    write_config_file(args.config, weights)
-  append_feedback(feedback_path(db), prefs, source, str(args.pool))
+  """Najpierw sprawdza wszystko, co może się nie udać (plik config.json, historia ocen), dopiero potem zapisuje.
+  Zapis bazy idzie na końcu transakcji po plikach, więc błąd zapisu pliku nie zostawia wag zmienionych w bazie."""
+  history = feedback_path(db)
+  read_feedback(history)  # zepsuta historia: błąd przed zapisem, a nie po nim
+  config_text = prepare_config_file(args.config, weights) if args.config else None
+  lines = feedback_lines(prefs, source, str(args.pool))
+  try:
+    with engine.begin() as conn, history.open("a", encoding="utf-8") as f:
+      write_weights(conn, weights)
+      if config_text is not None:
+        replace_file(args.config, config_text)
+      f.write(lines)  # ostatni: po nim transakcja bazy zatwierdza się już tylko przez commit
+  except OSError as e:
+    raise StoreError(f"Nie można dopisać ocen do {history}: {e}") from e
+  count = sum(1 for line in history.read_text(encoding="utf-8").splitlines() if line.strip())
   print(f"\nZapisano wagi do bazy {db}" + (f" i {args.config}" if args.config else "")
-        + f", historia ocen: {feedback_path(db)} ({len(read_feedback(feedback_path(db)))} ocen)")
+        + f", historia ocen: {history} ({count} ocen)")
 
 
 def _simulate(args, engine, db, config, vectors, spread) -> int:
@@ -55,7 +66,7 @@ def _simulate(args, engine, db, config, vectors, spread) -> int:
   try:
     test_pairs = sample_pairs(ids, args.test_pairs, rng)
     test = judge(profile, test_pairs, vectors, rng)  # przed parami uczącymi: ten sam test przy każdym --pairs
-    train_pairs = sample_pairs(ids, args.pairs, rng, exclude={tuple(sorted(p)) for p in test_pairs})
+    train_pairs = sample_pairs(ids, args.pairs, rng, exclude=set(test_pairs))
   except ValueError as e:
     print(f"{e}. Zmniejsz --pairs albo --test-pairs.", file=sys.stderr)
     return 2
