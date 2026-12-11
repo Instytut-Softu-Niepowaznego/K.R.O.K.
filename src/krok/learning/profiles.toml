@@ -1,0 +1,19 @@
+# Symulowani planiści (#38, #39): ukryte wagi reguł miękkich w jednostkach surowych, jak w config.json.
+# Planista porównuje dwa plany kosztem sum(weight * value). `noise` > 0 to omylny planista: wybiera plan tańszy
+# z prawdopodobieństwem σ(Δkoszt / (noise × rozrzut kosztów w puli)), więc bliskie plany myli częściej.
+# To dane eksperymentów, a nie zasady układania: wagi systemu są tylko w config.json.
+
+[malo-okienek]
+description = "priorytet: mało okienek i brak długich okienek"
+noise = 0.05
+weights = { okienka-studentow = 3, najdluzsze-okienko = 150, przejscia-miedzy-budynkami = 5, budynek-macierzysty = 2, rownomierny-rozklad = 5, pozne-zajecia = 1 }
+
+[budynki-i-wieczory]
+description = "priorytet: mało przejść między budynkami i brak późnych zajęć"
+noise = 0.05
+weights = { okienka-studentow = 0.3, najdluzsze-okienko = 10, przejscia-miedzy-budynkami = 60, budynek-macierzysty = 15, rownomierny-rozklad = 5, pozne-zajecia = 8 }
+
+[zrownowazony]
+description = "wszystkie reguły mniej więcej tak samo ważne"
+noise = 0.05
+weights = { okienka-studentow = 0.2, najdluzsze-okienko = 40, przejscia-miedzy-budynkami = 20, budynek-macierzysty = 20, rownomierny-rozklad = 30, pozne-zajecia = 2 }
