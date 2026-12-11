@@ -63,14 +63,22 @@ def _save(engine, db: Path, args, weights, prefs, source: str) -> None:
 
 
 def _restore(config: Path | None, old_config: str | None, history: Path, old_size: int | None) -> None:
-  """Pliki jak przed nieudanym zapisem (baza wycofuje się sama, bo transakcja nie doszła do commita)."""
-  if old_config is not None:
-    replace_file(config, old_config)
-  if old_size is None:
-    history.unlink(missing_ok=True)
-  elif history.exists():
-    with history.open("r+b") as f:
-      f.truncate(old_size)
+  """Pliki jak przed nieudanym zapisem (baza wycofuje się sama, bo transakcja nie doszła do commita).
+  Każdy plik osobno: błąd przy jednym nie zostawia drugiego zmienionego. Taki błąd tylko zgłasza, a dalej leci
+  pierwotny wyjątek zapisu."""
+  try:
+    if old_config is not None:
+      replace_file(config, old_config)
+  except StoreError as e:
+    print(f"Nie udało się przywrócić {config}: {e}", file=sys.stderr)
+  try:
+    if old_size is None:
+      history.unlink(missing_ok=True)
+    elif history.exists():
+      with history.open("r+b") as f:
+        f.truncate(old_size)
+  except OSError as e:
+    print(f"Nie udało się przywrócić historii {history}: {e}", file=sys.stderr)
 
 
 def _simulate(args, engine, db, config, vectors, spread) -> int:
