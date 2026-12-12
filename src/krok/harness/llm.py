@@ -10,3 +10,8 @@ client = OpenAI(
 )
 
 MODEL = os.getenv("LLM_MODEL", "qwen3:8b")
+
+# LLM_REASONING=1: model myśli przed odpowiedzią (OpenRouter: parametr `reasoning`). Na OpenRouter z qwen4-35b-a3b
+# kosztuje to ok. 1 s na pytanie, a model sam dobiera dodatkowe wywołania narzędzi, gdy pytanie tego wymaga.
+REASONING = os.getenv("LLM_REASONING", "").strip().lower() in ("1", "true", "on", "yes")
+EXTRA = {"extra_body": {"reasoning": {"enabled": True}}} if REASONING else {}

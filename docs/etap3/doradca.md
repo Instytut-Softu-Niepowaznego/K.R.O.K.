@@ -8,7 +8,9 @@ uv run krok-ask "Których zasobów brakuje na kierunku INF?"
 uv run krok-ask --db data/krok.db < pytania.txt     # pytania z wejścia, po jednym w linii
 ```
 
-Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM, pusta odpowiedź), `2` = brak bazy albo plik, który nie jest bazą po `krok-db import`, np. bez tabeli albo z zepsutym dokumentem (sprawdzane przed pierwszym pytaniem do modelu). Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`), jak w prototypie planowania.
+Odpowiedzi idą na stdout, postęp agenta (kroki, wywołania narzędzi) na stderr. Kod wyjścia: `0` = odpowiedzi na wszystkie pytania, `1` = agent nie odpowiedział (limit kroków, błąd LLM, pusta odpowiedź), `2` = brak bazy albo plik, który nie jest bazą po `krok-db import`, np. bez tabeli albo z zepsutym dokumentem (sprawdzane przed pierwszym pytaniem do modelu). Model i adres serwera ustawia `.env` (`LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`), jak w prototypie planowania. `LLM_REASONING=1` włącza myślenie modelu przed odpowiedzią (OpenRouter, parametr `reasoning`).
+
+Do demo: `qwen/qwen4-35b-a3b` przez OpenRouter odpowiada poprawnie na pytania z demo w 4–6 s, także z myśleniem, za ułamek centa na pytanie. Lokalny `qwen3:4b` na GTX 970 odpowiada poprawnie, ale 4–6 min na pytanie.
 
 ## Narzędzia
 

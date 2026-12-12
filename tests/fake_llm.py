@@ -34,7 +34,7 @@ class FakeClient:
     self.tools = []
     self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
-  def create(self, model, messages, tools):
+  def create(self, model, messages, tools, **_):  # **_: np. extra_body przy LLM_REASONING z .env
     """Zwraca następną odpowiedź i zapamiętuje wysłane wiadomości i narzędzia."""
     self.calls += 1
     self.messages = messages
