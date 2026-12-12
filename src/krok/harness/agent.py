@@ -2,7 +2,7 @@ import json
 import sys
 import time
 from collections.abc import Iterable
-from .llm import client, MODEL
+from .llm import client, EXTRA, MODEL, REASONING
 from .registry import definitions, run_tool
 
 MAX_STEPS = 20
@@ -11,6 +11,8 @@ def run_agent(system: str, user_prompt: str, finish_tool: str | None = None, max
               tools: Iterable[str] | None = None) -> str:
   """Pętla agenta. Jeśli podano finish_tool, agent nie może skończyć, dopóki to narzędzie nie zadziała bez błędu.
   `tools` to nazwy narzędzi z rejestru widocznych dla modelu (domyślnie wszystkie); inne kończą się błędem."""
+  if REASONING:  # /no_think w prompcie wyłączałby myślenie w modelach Qwen
+    system = system.replace("/no_think", "").rstrip() + "\n"
   messages = [
     {"role": "system", "content": system},
     {"role": "user", "content": user_prompt}
@@ -24,7 +26,7 @@ def run_agent(system: str, user_prompt: str, finish_tool: str | None = None, max
   for step in range(MAX_STEPS):
     print(f"[{step}] model myśli...", file=sys.stderr, flush=True)
     t = time.time()
-    response = client.chat.completions.create(model=MODEL, messages=messages, tools=schemas)
+    response = client.chat.completions.create(model=MODEL, messages=messages, tools=schemas, **EXTRA)
     print(f"[{step}] odpowiedź po {time.time() - t:.0f}s", file=sys.stderr, flush=True)
     msg = response.choices[0].message
     messages.append(msg.model_dump(exclude_none=True))
