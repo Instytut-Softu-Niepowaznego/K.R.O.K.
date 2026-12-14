@@ -26,7 +26,7 @@ def _generate(out: Path, seed: int | None, hash_seed: str) -> dict[str, bytes]:
   _run("krok.generator.cli", [*gen, "--noise", "--out", str(out / "noisy")], hash_seed)
   _run("krok.pool.cli", ["--preset", "mini", "--count", "5", *(["--seed", str(seed)] if seed is not None else []),
                          "--out", str(out / "pool.json"), "-q"], hash_seed)
-  return {str(p.relative_to(out)): p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file()}
+  return {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob("*")) if p.is_file()}
 
 
 def test_same_seed_same_files_other_seed_differs(tmp_path):
