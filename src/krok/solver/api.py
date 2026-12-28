@@ -1,0 +1,235 @@
+import datetime as dt
+from collections import Counter
+from collections.abc import Collection
+from time import perf_counter
+from uuid import uuid4
+
+from ortools.sat.python import cp_model
+
+from krok.model import Assignment, Dataset, Plan, ResourceBlock, RulesSnapshot, SolveResult, to_hhmm
+from krok.perception.feasibility import analyze
+from krok.validation import validate
+
+from .diagnose import errors_from_report, reasons_from_obstacles, with_exceptions
+from .domains import SolverContext, build_solver_context
+from .stages import (
+  SMALL_MEETINGS,
+  ScheduleSolution,
+  assign_buildings,
+  assign_lecturers,
+  assign_rooms,
+  find_infeasible_lecturers,
+  solve_joint_lecturer_time,
+  solve_times,
+)
+
+MAX_LEC_RETRIES = 4
+MAX_REPAIR_ITERS = 4
+STAGE2_OPT_MAX_SECONDS = 15.0
+STAGE3_MAX_SECONDS = 8.0
+
+
+def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: float, *, current_plan: Plan | None = None,
+               movable_assignment_ids: Collection[str] = ()) -> SolveResult:
+  started = perf_counter()
+  _check_arguments(ds, from_, to, time_limit_seconds, current_plan, movable_assignment_ids)
+  ds = _with_long_blocks_as_full_semester(ds, from_, to)
+  state, report = analyze(ds)
+  obstacles = errors_from_report(report)
+  if obstacles:
+    reasons = reasons_from_obstacles(obstacles, ds, from_, to)
+    return SolveResult(status="infeasible", solve_seconds=perf_counter() - started, reasons=reasons)
+
+  if time_limit_seconds == 0:
+    return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+  kept = _kept(ds, current_plan, movable_assignment_ids) if current_plan else {}
+  ctx = build_solver_context(ds, state, kept)
+
+  if not ctx.meetings:
+    plan = Plan(plan_id=_new_plan_id(from_), rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=[])
+    return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
+
+  if any(not ctx.eligible_lecturers[c.id] for c in ds.classes) or any(not m.eligible_buildings for m in ctx.meetings):
+    return SolveResult(status="unknown" if kept else "infeasible", solve_seconds=perf_counter() - started)
+
+  def remaining() -> float:
+    return time_limit_seconds - (perf_counter() - started)
+
+  is_small = len(ctx.meetings) <= SMALL_MEETINGS
+  chosen_lec, feas_sched, use_exact_overrides = _find_feasible_lecturers_and_times(ctx, remaining, is_small)
+  if feas_sched is None:
+    return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+  if feas_sched.status == cp_model.INFEASIBLE:
+    return SolveResult(status="unknown" if kept else "infeasible", solve_seconds=perf_counter() - started)
+  if feas_sched.status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+  travel_cuts: list[tuple[int, int, int]] = []
+  hint: ScheduleSolution | None = feas_sched
+  has_time_soft = ctx.soft_weight("okienka-studentow") > 0 or ctx.soft_weight("pozne-zajecia") > 0
+
+  for _ in range(MAX_REPAIR_ITERS):
+    rem = remaining()
+    if rem <= 0.05:
+      break
+
+    if has_time_soft and rem > 1.0:
+      opt_budget = min(rem * 0.75, 10.0 if is_small else STAGE2_OPT_MAX_SECONDS)
+      sched = solve_times(ctx, chosen_lec, opt_budget, travel_cuts, use_exact_overrides=use_exact_overrides,
+                          optimize=True, hint=hint)
+      if sched.status not in (cp_model.OPTIMAL, cp_model.FEASIBLE) and hint is not None and not travel_cuts:
+        sched = hint
+    elif travel_cuts:
+      sched = solve_times(ctx, chosen_lec, min(rem * 0.75, 10.0), travel_cuts,
+                          use_exact_overrides=use_exact_overrides, optimize=False, hint=hint)
+    else:
+      sched = feas_sched
+
+    if sched.status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+      return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+    rem = remaining()
+    if rem <= 0.05:
+      break
+    b_status, chosen_buildings, trans_obj, tight_pairs = assign_buildings(
+      ctx, chosen_lec, sched, min(rem, STAGE3_MAX_SECONDS),
+    )
+    if b_status == cp_model.INFEASIBLE:
+      new_cuts = [p for p in tight_pairs if p not in travel_cuts]
+      if not new_cuts:
+        return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+      travel_cuts.extend(new_cuts)
+      hint = None
+      continue
+    if b_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+      return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+    room_of = assign_rooms(ctx, sched, chosen_buildings)
+    if room_of is None:
+      return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+    plan = _build_plan(ctx, from_, chosen_lec, sched, room_of)
+    check = validate(plan, ds)
+    if not check.valid:
+      raise RuntimeError(f"solver produced invalid plan: {check.violations[0].message}")
+
+    zero_soft = _has_zero_core_soft_cost(ctx, sched.objective, trans_obj)
+    if zero_soft and sched.status == cp_model.OPTIMAL and b_status == cp_model.OPTIMAL:
+      return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
+    return SolveResult(status="feasible", plan=plan, solve_seconds=perf_counter() - started)
+
+  return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
+
+
+def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: bool):
+  forbidden_loads: list[tuple[str, list[str]]] = []
+  use_exact_overrides = False
+
+  for _ in range(MAX_LEC_RETRIES):
+    rem = remaining()
+    if rem <= 0.05:
+      return {}, None, use_exact_overrides
+    lec_status, chosen_lec = assign_lecturers(ctx, min(rem, 5.0), forbidden_loads=forbidden_loads)
+    if lec_status == cp_model.INFEASIBLE:
+      if not forbidden_loads:
+        return {}, ScheduleSolution({}, {}, {}, cp_model.INFEASIBLE, 0.0, 0.0), False
+      break
+    if lec_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+      return {}, None, use_exact_overrides
+
+    rem = remaining()
+    if rem <= 0.05:
+      return {}, None, use_exact_overrides
+    feas_budget = min(rem * 0.4, 5.0)
+    sched = solve_times(ctx, chosen_lec, feas_budget, use_exact_overrides=False, optimize=False)
+    if sched.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+      return chosen_lec, sched, False
+    if sched.status == cp_model.INFEASIBLE:
+      rem = remaining()
+      if rem <= 0.05:
+        return {}, None, use_exact_overrides
+      sched_ovr = solve_times(ctx, chosen_lec, min(rem * 0.4, 5.0), use_exact_overrides=True, optimize=False)
+      if sched_ovr.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return chosen_lec, sched_ovr, True
+      bad = find_infeasible_lecturers(ctx, chosen_lec)
+      if bad:
+        forbidden_loads.extend(bad)
+        continue
+      break
+
+  rem = remaining()
+  if rem <= 0.05:
+    return {}, None, True
+  joint_sched, joint_lec = solve_joint_lecturer_time(ctx, min(rem * 0.7, 25.0), use_exact_overrides=True, optimize=False)
+  return joint_lec, joint_sched, True
+
+
+def _has_zero_core_soft_cost(ctx: SolverContext, time_obj: float, trans_obj: float) -> bool:
+  time_zero = time_obj == 0 or (ctx.soft_weight("okienka-studentow") == 0 and ctx.soft_weight("pozne-zajecia") == 0)
+  trans_zero = trans_obj == 0 or ctx.soft_weight("przejscia-miedzy-budynkami") == 0
+  return time_zero and trans_zero
+
+
+def _new_plan_id(from_: dt.date) -> str:
+  return f"plan-{from_}-{uuid4().hex[:8]}"
+
+
+def _build_plan(ctx: SolverContext, from_: dt.date, chosen_lec: dict[str, str], sched: ScheduleSolution,
+                room_of: dict[int, str]) -> Plan:
+  assignments = [
+    Assignment(
+      id=m.id, class_id=m.cls.id, group_id=m.cls.group_id, lecturer_id=chosen_lec[m.cls.id],
+      room_id=room_of[m.index], day=sched.day_of[m.index], start=to_hhmm(sched.start_of[m.index]),
+      units=m.cls.units_per_meeting, parity=m.cls.parity,
+    )
+    for m in ctx.meetings
+  ]
+  return Plan(plan_id=_new_plan_id(from_), rules_snapshot=RulesSnapshot.from_config(ctx.ds.config), assignments=assignments)
+
+
+def _check_arguments(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: float, current_plan: Plan | None,
+                     movable: Collection[str]) -> None:
+  if from_ > to:
+    raise ValueError(f"okres planu: from {from_} po to {to}")
+  if not time_limit_seconds >= 0:
+    raise ValueError(f"limit czasu musi być liczbą nieujemną, a jest {time_limit_seconds}")
+  if movable and current_plan is None:
+    raise ValueError("movable_assignment_ids podaje się tylko razem z current_plan")
+  planned = {a.id for a in current_plan.assignments} if current_plan else set()
+  unknown = sorted(set(movable) - planned - _meeting_ids(ds))
+  if unknown:
+    raise ValueError(f"nieznane przydziały: {', '.join(unknown)}")
+
+
+def _meeting_ids(ds: Dataset) -> set[str]:
+  return {i for c in ds.classes for i in c.meeting_ids}
+
+
+def _kept(ds: Dataset, current_plan: Plan, movable: Collection[str]) -> dict[str, Assignment]:
+  classes = {i: c for c in ds.classes for i in c.meeting_ids if i not in movable}
+  rooms = {r.id: r for r in ds.rooms}
+  lecturers = {lec.id for lec in ds.lecturers}
+  room_type_matters = any(r.id == "typ-sali" and r.enabled for r in ds.config.rules)
+  occurrences = Counter(a.id for a in current_plan.assignments)
+
+  def is_current(a: Assignment) -> bool:
+    c = classes.get(a.id)
+    return (c is not None and occurrences[a.id] == 1 and a.room_id in rooms and a.lecturer_id in lecturers
+            and c.lecturer_id in (None, a.lecturer_id)
+            and (not room_type_matters or rooms[a.room_id].type == c.room_type)
+            and (a.class_id, a.group_id, a.units, a.parity) == (c.id, c.group_id, c.units_per_meeting, c.parity))
+
+  return {a.id: a for a in current_plan.assignments if is_current(a)}
+
+
+def _with_long_blocks_as_full_semester(ds: Dataset, from_: dt.date, to: dt.date) -> Dataset:
+  calendar = ds.calendar
+  whole_semester = {"from_": calendar.semester_start, "to": calendar.semester_end}
+  exceptions = []
+  for e in calendar.exceptions:
+    if not isinstance(e, ResourceBlock):
+      exceptions.append(e)
+    elif ds.config.is_long_change(e.from_, e.to) and e.from_ <= to and e.to >= from_:
+      exceptions.append(e.model_copy(update=whole_semester))
+  return with_exceptions(ds, exceptions)

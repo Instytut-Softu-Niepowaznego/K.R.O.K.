@@ -26,7 +26,7 @@ def by_id(plan):
 def test_builds_plan_and_moves_only_assignments_hit_by_long_block():
   ds = dataset()
   result = solve_plan(ds, FROM, TO, 60)
-  assert (result.status, result.reasons) == ("feasible", [])
+  assert result.status in ("optimal", "feasible") and result.reasons == []
   assert len(result.plan.assignments) == 24 and validate(result.plan, ds).valid
   assert SolveResult.model_validate_json(result.model_dump_json()) == result
 
@@ -38,7 +38,7 @@ def test_builds_plan_and_moves_only_assignments_hit_by_long_block():
   repaired = solve_plan(with_block(ds, 14, room_ids=[room]), FROM, TO, 60, current_plan=result.plan,
                         movable_assignment_ids=hit)
   before, after = by_id(result.plan), by_id(repaired.plan)
-  assert repaired.status == "feasible" and validate(repaired.plan, ds).valid
+  assert repaired.status in ("optimal", "feasible") and validate(repaired.plan, ds).valid
   assert repaired.plan.plan_id != result.plan.plan_id
   assert {i for i in before if before[i] != after[i]} == hit
   assert room not in {a.room_id for a in after.values()}
@@ -64,7 +64,7 @@ def test_long_illness_without_substitute_gives_reason_for_planner():
   assert only_lecturer.name in reason.message and other_room not in reason.message
 
   short = with_block(ds, 2, lecturer_ids=[only_lecturer.id])
-  assert solve_plan(short, FROM, TO, 60).status == "feasible"
+  assert solve_plan(short, FROM, TO, 60).status in ("optimal", "feasible")
   forced = short.model_copy(update={"config": ds.config.model_copy(update={"long_change_min_days": 1})})
   assert solve_plan(forced, FROM, FROM + dt.timedelta(days=1), 60).status == "infeasible"
 
@@ -102,7 +102,33 @@ def test_assignments_that_no_longer_match_data_are_planned_again():
   current = plan.model_copy(update={"assignments": [*plan.assignments, repeated]})
 
   result = solve_plan(changed, FROM, TO, 60, current_plan=current)
-  assert result.status == "feasible" and validate(result.plan, changed).valid
+  assert result.status in ("optimal", "feasible") and validate(result.plan, changed).valid
   before, after = by_id(plan), by_id(result.plan)
   different = {before[i].class_id for i in before if before[i] != after[i]}
   assert set(updates) <= different <= {*updates, repeated.class_id}
+
+
+def test_solves_kierunek_within_time_limit_and_obeys_config_rules():
+  ds = dataset("kierunek")
+  result = solve_plan(ds, FROM, TO, 120)
+  assert result.status in ("optimal", "feasible")
+  assert result.solve_seconds <= 120
+  assert len(result.plan.assignments) == 416
+  assert validate(result.plan, ds).valid
+
+  mini = dataset("mini")
+  allowed = ["08:00", "10:00", "12:00", "14:00", "16:00"]
+  grid = mini.config.time_grid.model_copy(update={"allowed_start_times": allowed})
+  restricted = mini.model_copy(update={"config": mini.config.model_copy(update={"time_grid": grid})})
+  custom = solve_plan(restricted, FROM, TO, 30)
+  assert custom.status in ("optimal", "feasible") and validate(custom.plan, restricted).valid
+  assert {a.start for a in custom.plan.assignments} <= set(allowed)
+
+  relaxed_rules = [r.model_copy(update={"enabled": False}) if r.id == "pojemnosc-sali" else r for r in mini.config.rules]
+  oversized_groups = [g.model_copy(update={"size": 10000}) for g in mini.groups]
+  relaxed = mini.model_copy(update={
+    "groups": oversized_groups,
+    "config": mini.config.model_copy(update={"rules": relaxed_rules}),
+  })
+  relaxed_res = solve_plan(relaxed, FROM, TO, 30)
+  assert relaxed_res.status in ("optimal", "feasible") and validate(relaxed_res.plan, relaxed).valid
