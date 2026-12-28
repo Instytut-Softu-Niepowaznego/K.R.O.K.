@@ -1,6 +1,6 @@
 # Strumień zdarzeń z otoczenia (#8)
 
-W trakcie semestru świat się zmienia: sale się psują, prowadzący chorują, grupy rosną i maleją. Strumień zdarzeń symuluje te zmiany. Odbiera go percepcja (#9), a o skutku decyduje reszta systemu. Zgodnie z [problemem i otoczeniem](../etap1/problem-i-otoczenie.md#skąd-przychodzą-zmiany-w-trakcie-semestru): trwałe zmiany uruchamiają ponowne planowanie, a krótkie zmieniają tylko terminarz i raport.
+W trakcie semestru świat się zmienia: sale się psują, prowadzący chorują, grupy rosną i maleją. Strumień zdarzeń symuluje te zmiany. Odbiera go percepcja (#9), a o skutku decyduje reszta systemu. Zgodnie z [problemem i otoczeniem](../etap1/problem-i-otoczenie.md#skąd-przychodzą-zmiany-w-trakcie-semestru): krótka zmiana zostawia plan bez zmian i nie odwołuje zajęć, a długa tworzy propozycję poprawionego planu, którą zatwierdza planista. Zmiana jest długa, gdy trwa co najmniej `longChangeMinDays` dni z `config.json`, domyślnie 14. Święta i dni rektorskie działają przez kalendarz.
 
 ```bash
 uv run krok-events generate --preset kierunek --seed 42           # dane z krok-gen + events.jsonl w data/generated/kierunek
@@ -26,13 +26,13 @@ Schematy to modele pydantic w `src/krok/model/events.py`: `parse_event(linia_alb
 
 | `type` | `payload` | Skutek (problem i otoczenie) |
 |---|---|---|
-| `roomUnavailable` | `roomId`, `from`, `to`, opcjonalnie `fromTime`/`toTime` (`fromTime` przed `toTime`), `reason` | jak `resourceBlock`: krótka blokada zmienia terminarz, długa trafia do solvera |
-| `lecturerAbsent` | `lecturerId`, `from`, `to`, `reason` | krótka: terminarz i raport, długa: ponowne planowanie z zastępstwem |
+| `roomUnavailable` | `roomId`, `from`, `to`, opcjonalnie `fromTime`/`toTime` (`fromTime` przed `toTime`), `reason` | jak `resourceBlock`: krótka zostawia plan bez zmian, długa tworzy propozycję z inną salą albo terminem |
+| `lecturerAbsent` | `lecturerId`, `from`, `to`, `reason` | krótka zostawia plan bez zmian, długa tworzy propozycję z zastępstwem albo innym terminem |
 | `lecturerAvailabilityChanged` | `lecturerId`, `effectiveFrom`, `availability` (nowa, pełna lista przedziałów) | ponowne planowanie |
 | `groupSizeChanged` | `groupId`, `size`, `effectiveFrom` | ponowne planowanie, możliwa zmiana sali |
 | `groupAdded` | `group` (encja `Group`), `classes` (jej zajęcia, może być pusta lista) | ponowne planowanie |
 | `subjectAdded` | `subject` (encja `Subject`), `classes` (co najmniej jedne zajęcia) | ponowne planowanie |
-| `calendarExceptionAdded` | `exception` (wyjątek z `calendar.json`, np. dzień rektorski) | tylko terminarz |
+| `calendarExceptionAdded` | `exception` (wyjątek z `calendar.json`, np. dzień rektorski) | święto, dzień rektorski i zamiana dnia zmieniają tylko listę zajęć z datami, a `resourceBlock` działa jak `roomUnavailable`: krótka blokada zostawia plan bez zmian, długa tworzy propozycję |
 
 `groupSizeChanged` zmienia tylko podaną grupę. Rozmiary przodków nie są przeliczane, bo model nie wymaga, żeby suma dzieci była równa rodzicowi.
 

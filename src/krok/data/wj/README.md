@@ -1,6 +1,6 @@
 # Dane bazowe Wydziału Informatyki (WJ)
 
-- `config.json` — zasady układania (`timeGrid`, typy sal, `walkingSpeedKmh`, `routeFactor`, reguły). Reguły to pełna lista z `docs/etap1/kryteria.md` (#3); test pilnuje, że obie listy są takie same.
+- `config.json` — zasady układania (`timeGrid`, typy sal, `walkingSpeedKmh`, `routeFactor`, `longChangeMinDays`, reguły). Reguły to pełna lista z `docs/etap1/kryteria.md` (#3); test pilnuje, że obie listy są takie same.
 - `buildings.json` — budynki P1–P6. Współrzędne są przybliżone: wokół adresu ul. Prószkowska 76, układ budynków szacunkowy.
 - `rooms.json` — sale **testowe** (#6). Układ jest prawdziwy, a typy i pojemności wymyślone.
 

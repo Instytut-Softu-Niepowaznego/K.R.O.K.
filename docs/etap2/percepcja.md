@@ -47,7 +47,7 @@ uv run krok-quality --db data/krok.db                     # baza po krok-db impo
 | L9 | **Raport wykonalności sprawdza tylko warunki konieczne** (#10). | Brak przeszkód nie dowodzi, że plan istnieje. | Ostateczna odpowiedź przychodzi z solvera (#17). | werdykt i przyczyny przeszkód w raporcie jakości |
 | L10 | **Po imporcie zostaje tylko id odrzuconego rekordu, nie jego treść.** | Gdy przeszkoda wynika z braku odrzuconego prowadzącego albo sali, nie da się wskazać jej przyczyny na pewno. | Raport podaje odrzucone rekordy tego zasobu jako przyczynę prawdopodobną. | przyczyna „prawdopodobnie odrzucone rekordy” |
 | L11 | **Czasy zdarzeń są lokalne, bez strefy.** | Przy zmianie czasu (25.10.2026, 3:00 → 2:00) godzina między 2:00 a 3:00 jest dwuznaczna, więc kolejność zdarzeń z tej godziny może być błędna. | Zdarzenia przychodzą w godzinach pracy (7–20), więc w praktyce to nie występuje. Czas ze strefą jest błędem schematu (#8). | — |
-| L12 | **Krótkie zmiany nie zmieniają tygodniowego planu.** | Blokada sali na tydzień albo choroba na trzy dni trafia do terminarza i raportu, a nie do solvera. Plan tygodniowy jej nie omija. | To decyzja projektowa ([architektura](../architektura.html)). Przy długich zmianach plan powstaje od nowa. | — |
+| L12 | **Krótkie zmiany nie zmieniają tygodniowego planu.** | Blokada sali na tydzień albo choroba na trzy dni nie trafia do solvera. Plan zostaje bez zmian, a program nie odwołuje zajęć. | To decyzja projektowa ([architektura](../architektura.html)). Przy zmianie trwającej co najmniej `longChangeMinDays` dni program proponuje poprawiony plan, a zatwierdza go planista. | — |
 
 ## Raport jakości
 

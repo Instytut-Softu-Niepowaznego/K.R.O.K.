@@ -1,5 +1,6 @@
 """Zasady układania: siatka czasu, przerwy, reguły (`config.json`)."""
 
+import datetime as dt
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
@@ -98,4 +99,8 @@ class Config(Model):
   room_types: list[Id]
   walking_speed_kmh: float = Field(gt=0)
   route_factor: float = Field(ge=1)  # trasa piesza / linia prosta
+  long_change_min_days: int = Field(default=14, ge=1)
   rules: list[Rule] = []
+
+  def is_long_change(self, from_: dt.date, to: dt.date) -> bool:
+    return (to - from_).days + 1 >= self.long_change_min_days

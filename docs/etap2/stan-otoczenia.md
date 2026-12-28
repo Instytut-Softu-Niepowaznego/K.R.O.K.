@@ -28,7 +28,7 @@ state, report = analyze(dataset)   # EnvironmentState, FeasibilityReport
 
 `state.export()` zapisuje to do `_environment.json`.
 
-Blokady (`resourceBlock`) na cały semestr działają jak brak dostępności, zgodnie z modelem domeny. Krótsze blokady nie zmieniają tygodniowego planu, więc tu ich nie uwzględniamy. Zasięg blokady:
+Blokady (`resourceBlock`) na cały semestr działają jak brak dostępności, zgodnie z modelem domeny. Krótszych blokad tu na razie nie uwzględniamy. Te, które trwają co najmniej `longChangeMinDays` dni, uwzględnia samo `solve_plan` ([model domeny](../etap1/model-domeny.md#wynik-układania)), a percepcja zacznie w #56. Zasięg blokady:
 - podane `roomIds`, `lecturerIds` lub `groupIds` (grupy razem z potomkami), zawężone do wydziałów z `facultyIds`, jeśli są podane;
 - same `facultyIds` obejmują sale, prowadzących i grupy tych wydziałów;
 - pusty `scope` obejmuje wszystkie dane.

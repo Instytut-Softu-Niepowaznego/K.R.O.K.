@@ -1,10 +1,14 @@
 """Wyjście układania: plan jako lista przydziałów (docs/etap1/model-domeny.md, „Wyjścia”)."""
 
-from pydantic import Field
+import datetime as dt
+from typing import Literal
+
+from pydantic import Field, NaiveDatetime, model_validator
 
 from .base import Day, Id, Model, Parity, Time
 from .config import Config, Rule, TimeGrid
 
+PlanStatus = Literal["proposal", "approved", "rejected"]
 SoftMetrics = dict[str, float]
 """Wektor wartości reguł miękkich planu: klucz = `rule.id`, wartość = wartość reguły (docs/etap1/kryteria.md).
 
@@ -49,3 +53,19 @@ class Plan(Model):
   plan_id: Id
   rules_snapshot: RulesSnapshot
   assignments: list[Assignment] = []
+
+
+class SavedPlan(Model):
+  plan: Plan
+  from_: dt.date = Field(alias="from")
+  to: dt.date
+  status: PlanStatus = "proposal"
+  approved_at: NaiveDatetime | None = None
+
+  @model_validator(mode="after")
+  def _check(self):
+    if self.from_ > self.to:
+      raise ValueError(f"{self.plan.plan_id}: from po to")
+    if (self.status == "approved") != (self.approved_at is not None):
+      raise ValueError(f"{self.plan.plan_id}: approvedAt podaje się wtedy i tylko wtedy, gdy plan jest zatwierdzony")
+    return self

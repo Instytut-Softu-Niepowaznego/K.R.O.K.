@@ -286,7 +286,7 @@ header p { margin: 0; font-size: 20px; color: var(--muted); }
     <div class="under a-db">
       <div class="down"><i aria-hidden="true"></i><span>dane i aktualny stan</span></div>
       <div class="db"><b>Baza danych</b><span>wszystkie dane, stan otoczenia i wersje planu razem z zasadami, z którymi powstały</span></div>
-      <div class="both"><i aria-hidden="true"></i><span>czytają i zapisują · trwałe zmiany → ponowne planowanie · krótkie wyjątki → terminarz i raport</span></div>
+      <div class="both"><i aria-hidden="true"></i><span>czytają i zapisują · długie zmiany → propozycja planu · krótkie → plan bez zmian · święta → kalendarz</span></div>
     </div>
 
     <!-- plan wraca do otoczenia -->
@@ -379,7 +379,7 @@ header p { margin: 0; font-size: 20px; color: var(--muted); }
     <h2>Komponenty</h2>
     <dl>
       <div><dt>Źródła danych</dt><dd>Budynki i sale wydziału wpisujemy z rzeczywistości, resztę danych wypełnia generator. Najpierw jeden kierunek, potem cały wydział.</dd></div>
-      <div><dt>Zdarzenia z otoczenia</dt><dd>Zmiany, które pojawiają się po ułożeniu planu. Trwałe uruchamiają ponowne planowanie, a dni wolne i krótkie blokady zmieniają tylko terminarz i raport.</dd></div>
+      <div><dt>Zdarzenia z otoczenia</dt><dd>Zmiany, które pojawiają się po ułożeniu planu. Długie tworzą propozycję poprawionego planu, którą zatwierdza planista. Krótkie zostawiają plan bez zmian, a dni wolne działają przez kalendarz.</dd></div>
       <div><dt>Percepcja</dt><dd>Wczytuje i czyści dane, wylicza cechy potrzebne do planowania i ustala stan otoczenia. Mówi też, czy plan w ogóle da się ułożyć.</dd></div>
       <div><dt>Baza danych</dt><dd>Jedno miejsce na dane, stan otoczenia i wersje planu. Każda wersja ma zapisane zasady, z którymi powstała, więc wersje da się porównać.</dd></div>
       <div><dt>Zasady</dt><dd>Godziny, przerwy, reguły, wagi i wyjątki kalendarza to dane w <code>config.json</code> i <code>calendar.json</code>. Nowy rodzaj reguły wymaga dopisania jego obsługi w kodzie.</dd></div>

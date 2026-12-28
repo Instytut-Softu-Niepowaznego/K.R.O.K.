@@ -83,6 +83,8 @@ Koszty i ryzyka:
   - `INFEASIBLE`: dowód braku planu. To jedyny status, który go daje.
   - `UNKNOWN`: brak rozstrzygnięcia, ani planu, ani dowodu jego braku.
   - `MODEL_INVALID`: błąd modelu lub narzędzia, a nie wynik planowania.
+
+  Format wyniku opisuje [model domeny](../etap1/model-domeny.md#wynik-układania).
 - **Czas trwania zależny od startu.** `breaks.overrides` zmieniają przerwę wewnętrzną w danych godzinach, więc długość przedziału zależy od godziny startu. To komplikuje model.
 - **Czas przejścia zależny od sal.** Przerwa przy zmianie budynku zależy od wybranych sal, więc stałe wydłużenie przedziału tu nie wystarcza i potrzebne są dodatkowe ograniczenia.
 - **Sprzeczne zasady.** Sam wynik „brak planu” nie wyjaśnia przyczyny. Wskazanie sprzecznych ograniczeń to osobna praca w #17.
@@ -98,4 +100,4 @@ Solver jest jednym z narzędzi harnessu. W [diagramie architektury](../architekt
 2. Solver czyta dane z bazy oraz zasady z `config.json` i `calendar.json`.
 3. Kod waliduje wynik, a błędy wracają do modelu.
 4. Plan razem z `rulesSnapshot` trafia do bazy i na wyjście.
-5. Po zmianie zasad lub zdarzeniu z otoczenia plan jest układany ponownie.
+5. Po zmianie zasad plan jest układany ponownie. Po długiej zmianie z otoczenia powstaje propozycja poprawionego planu, którą zatwierdza planista. Krótka zmiana zostawia plan bez zmian ([problem i otoczenie](../etap1/problem-i-otoczenie.md#skąd-przychodzą-zmiany-w-trakcie-semestru)).

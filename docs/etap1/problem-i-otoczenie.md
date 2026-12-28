@@ -28,7 +28,7 @@ K.R.O.K układa tygodniowy plan zajęć wydziału i utrzymuje go w trakcie semes
 1. **Plan bez kolizji.** Żadna grupa (razem z przodkami i potomkami), prowadzący ani sala nie mają dwóch zajęć naraz. Sala ma właściwy typ i pojemność, a prowadzący uczy tylko w godzinach dostępności.
 2. **Dobry plan.** Jak najmniej okienek studentów i przejść między budynkami, zajęcia rozłożone równo w tygodniu.
 3. **Zasady jako dane.** Godziny, przerwy, reguły twarde i miękkie oraz wagi są w `config.json` i `calendar.json`. Zmiana zasad oznacza ponowne ułożenie planu, bez zmian w kodzie.
-4. **Reakcja na zmiany.** Po zdarzeniu z otoczenia system poprawia plan z minimalną liczbą zmian albo tylko aktualizuje terminarz, jeśli zmiana jest krótka.
+4. **Reakcja na zmiany.** Po zdarzeniu z otoczenia system zostawia plan bez zmian, jeśli zmiana jest krótka. Jeśli jest długa, tworzy propozycję poprawionego planu z minimalną liczbą zmian, a planista ją zatwierdza albo odrzuca.
 5. **Wyjaśnianie.** Planista dostaje raport z metrykami i naruszeniami. Gdy planu nie da się ułożyć, system wskazuje przyczynę zamiast pustego wyniku.
 6. **Polecenia w zwykłym języku.** Planista pisze np. „Kowalski choruje do piątku”, a model dobiera narzędzia.
 
@@ -55,7 +55,7 @@ W projekcie budynki i sale wpisujemy ręcznie z rzeczywistości (#6). Resztę da
 | System zewnętrzny | Kierunek | Jak |
 |---|---|---|
 | Pliki wejściowe (JSON/CSV) | wejście | import i czyszczenie w percepcji (#9) |
-| Generator danych | wejście | pliki w formacie z #1, presety `mini`, `kierunek`, `wydzial`, `edge-cases` (#7) |
+| Generator danych | wejście | pliki w formacie z #1, presety `mini`, `mini-zastepstwa`, `kierunek`, `wydzial`, `edge-cases` (#7) |
 | Strumień zdarzeń | wejście | JSONL `timestamp`, `type`, `payload` (#8) |
 | Model językowy | w obie strony | API zgodne z OpenAI, adres i model w `.env` (domyślnie lokalny) |
 | Solver CP-SAT | w obie strony | narzędzie `solve_plan` w harnessie ([decyzja 001](../decyzje/001-solver.md)) |
@@ -67,15 +67,22 @@ Model językowy i solver są elementami wewnątrz systemu (harness wywołuje je 
 
 | Zmiana | Źródło | Skutek w systemie |
 |---|---|---|
-| Nieobecność prowadzącego (choroba, wyjazd) | prowadzący, dziekanat | krótka: terminarz i raport, długa: ponowne planowanie z zastępstwem |
+| Nieobecność prowadzącego (choroba, wyjazd) | prowadzący, dziekanat | krótka: plan zostaje bez zmian, długa: propozycja planu z zastępstwem albo innym terminem |
 | Zmiana dostępności prowadzącego | prowadzący | ponowne planowanie |
-| Sala niedostępna (remont, awaria, zajęcie przez inną jednostkę) | administracja, inne jednostki | `resourceBlock`, krótka blokada zmienia terminarz, długa trafia do solvera |
+| Sala niedostępna (remont, awaria, zajęcie przez inną jednostkę) | administracja, inne jednostki | `resourceBlock`, krótka: plan zostaje bez zmian, długa: propozycja planu z inną salą albo terminem |
 | Zmiana liczebności grupy, nowa grupa | dziekanat | ponowne planowanie, możliwa zmiana sali |
 | Nowy przedmiot lub zmiana programu | dziekanat | ponowne planowanie |
 | Dzień wolny, godziny rektorskie, odpracowanie | władze uczelni | wpis w `calendar.json`, zmienia tylko terminarz |
 | Zmiana zasad (przerwy, godziny, wagi) | planista | ponowne ułożenie planu |
 
-W projekcie zmiany symuluje strumień zdarzeń (#8). Zasada z [architektury](../architektura.html): trwałe zmiany uruchamiają ponowne planowanie, a dni wolne i krótkie blokady zmieniają tylko terminarz i raport.
+W projekcie zmiany symuluje strumień zdarzeń (#8). O skutku nieobecności prowadzącego albo zamknięcia sali decyduje to, jak długo trwają:
+
+- **Krótka zmiana** trwa mniej niż 2 tygodnie. Plan zostaje bez zmian i program nie odwołuje zajęć. Gdy prowadzący choruje 2 dni, sam odwołuje swoje zajęcia i nikt nie wpisuje tego do programu.
+- **Długa zmiana** trwa co najmniej 2 tygodnie. Program tworzy propozycję poprawionego planu na czas tej zmiany. Propozycja obowiązuje dopiero wtedy, gdy planista ją zatwierdzi. Po jej ostatnim dniu wraca poprzedni plan.
+
+Granica to pole `longChangeMinDays` w `config.json`, domyślnie 14 dni. Planista może też wybrać drugą reakcję niż ta, którą zaproponował program.
+
+Święta, dni rektorskie i odpracowania działają przez kalendarz. Nie zmieniają tygodniowego planu, tylko listę zajęć z datami.
 
 ## Diagram kontekstu
 

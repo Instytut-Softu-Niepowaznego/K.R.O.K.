@@ -25,6 +25,7 @@ Format plików definiują modele pydantic w `src/krok/model/`, które są jedyny
 | Preset | Zawartość |
 |---|---|
 | `mini` | Informatyka inż. dzienne, tylko 3. semestr: 1 grupa wykładowa, 2 ćwiczeniowe, 4 laboratoryjne |
+| `mini-zastepstwa` | Te same grupy i zajęcia co w `mini`, ale 9 prowadzących zamiast 5 i żadnych pul. Po długiej chorobie każdego prowadzącego poza lektorem angielskiego da się znaleźć zastępstwo |
 | `kierunek` | Informatyka: inż. i mgr, dzienne i zaoczne, wszystkie roczniki semestru zimowego |
 | `wydzial` | Informatyka, Automatyka i robotyka, Elektronika i telekomunikacja (lista orientacyjna) |
 | `edge-cases` | Informatyka dzienne i zaoczne (3. semestr) z przypadkami brzegowymi |

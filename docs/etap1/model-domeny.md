@@ -133,7 +133,10 @@ Typy wyjątków:
 - `partTimeSessions`: zjazdy studiów zaocznych, domyślnie co 2 tygodnie. Układamy jeden powtarzalny weekend, a kalendarz nakłada go na daty zjazdów. Różne zajęcia na różnych zjazdach na razie pomijamy.
 - `weekParityOverrides`: ręczne ustawienie parzystości tygodnia albo `null`, żeby tydzień nie liczył się do naprzemienności A/B.
 - `holiday` i `rector` nie zmieniają tygodniowego planu. Wpływają na wyliczenie konkretnych terminów i na raport: ile spotkań każde zajęcia faktycznie mają w semestrze i czy któremuś brakuje.
-- `resourceBlock` krótszy niż cały semestr też nie zmienia tygodniowego planu. Raport wskazuje spotkania, które trzeba przenieść (zastępstwo lub zmiana sali). Blokada na cały semestr działa jak brak dostępności i trafia do solvera.
+- Krótki `resourceBlock` też nie zmienia tygodniowego planu. Program nie odwołuje wtedy zajęć, a w terminarzu oznacza spotkania objęte blokadą jako `needsMove`.
+- Długi `resourceBlock` trafia do solvera. Jeśli zachodzi na okres, na który układamy plan, zasób jest niedostępny przez cały ten okres. Blokada z godzinami wyłącza zasób tylko w tych godzinach.
+- Granicę między krótką a długą zmianą ustawia pole `longChangeMinDays` w `config.json`. Domyślnie to 14 dni. Blokada jest długa, gdy trwa co najmniej tyle dni, licząc pierwszy i ostatni dzień. Liczy się długość samej blokady, a nie jej część wspólna z okresem planu. Pliki i bazy bez tego pola nadal się wczytują.
+- Percepcja i walidator uwzględniają na razie tylko blokady na cały semestr. Zmieni to #56. Do tego czasu dłuższe blokady uwzględnia samo `solve_plan`.
 
 Gdy wyjątki się nakładają, kolejność rozstrzygania dla każdej daty jest stała:
 
@@ -264,7 +267,7 @@ Jedno wymaganie = jedna forma przedmiotu dla jednej grupy.
 
 | Plik | Zawartość | Źródło |
 |---|---|---|
-| `config.json` | `timeGrid`, słownik typów sal, `walkingSpeedKmh`, `routeFactor` | ręcznie |
+| `config.json` | `timeGrid`, słownik typów sal, `walkingSpeedKmh`, `routeFactor`, `longChangeMinDays`, reguły | ręcznie |
 | `calendar.json` | semestr, parzystość tygodni, wyjątki | ręcznie lub generator |
 | `faculties.json` | wydziały, kierunki, programy | generator |
 | `groups.json` | drzewo grup | generator |
@@ -275,7 +278,7 @@ Jedno wymaganie = jedna forma przedmiotu dla jednej grupy.
 | `classes.json` | zajęcia do zaplanowania | generator |
 | `events.jsonl` | zdarzenia z otoczenia w trakcie semestru ([format](../etap2/zdarzenia.md)) | generator zdarzeń (#8) |
 
-`config.json` to obiekt `{timeGrid, roomTypes, walkingSpeedKmh, rules}`, `calendar.json` to `{"calendar": {...}}`, `faculties.json` to `{faculties, fields, programs}`, a pozostałe pliki to tablice encji. Ręczne dane bazowe WJ (`config.json`, `buildings.json`, `rooms.json`) leżą w `src/krok/data/wj/`.
+`config.json` to obiekt `{timeGrid, roomTypes, walkingSpeedKmh, routeFactor, longChangeMinDays, rules}`, `calendar.json` to `{"calendar": {...}}`, `faculties.json` to `{faculties, fields, programs}`, a pozostałe pliki to tablice encji. Ręczne dane bazowe WJ (`config.json`, `buildings.json`, `rooms.json`) leżą w `src/krok/data/wj/`.
 
 ### Generator (#7)
 
@@ -320,6 +323,110 @@ Lista przydziałów. Jeden przydział = jedno spotkanie.
 - Koniec zajęć jest wyliczany z `start`, `units` i przerw z `rulesSnapshot`, nie jest przechowywany.
 - Implementacja: `Plan`, `Assignment` i `RulesSnapshot` w `src/krok/model/plan.py` (`RulesSnapshot.from_config` kopiuje zasady z `config.json`). Model nie odrzuca złego formatu ani powtórzeń `id` przydziału, bo zgłasza je walidator jako naruszenie `spojnosc-planu`.
 
+### Wynik układania
+
+Funkcja `solve_plan` z `krok.solver` zawsze zwraca obiekt `SolveResult` (`src/krok/model/solve.py`). Brak planu to zwykły wynik, a nie wyjątek. Wyjątek oznacza błąd w kodzie, na przykład `MODEL_INVALID` z CP-SAT albo okres, w którym data „od” jest po dacie „do”.
+
+```json
+{
+  "status": "infeasible",
+  "plan": null,
+  "solveSeconds": 0.4,
+  "optimalityGap": null,
+  "reasons": [
+    {
+      "ruleId": "blokady-zasobow",
+      "classIds": ["SO-W-WJ-INF-inz-s3-W1", "SO-L-WJ-INF-inz-s3-L1"],
+      "message": "Od 2026-11-02 do 2026-11-29 nie da się ułożyć zajęć: Systemy operacyjne (liczba zajęć: 2). Długa niedostępność: prowadzący dr Jan Kowalski."
+    }
+  ]
+}
+```
+
+| `status` | Znaczenie | Status CP-SAT |
+|---|---|---|
+| `optimal` | To najlepszy możliwy plan. | `OPTIMAL` |
+| `feasible` | Plan jest poprawny, ale nie wiadomo, czy jest najlepszy. | `FEASIBLE` |
+| `infeasible` | Planu nie da się ułożyć. | `INFEASIBLE` |
+| `unknown` | Nie wiadomo, czy plan istnieje. Zwykle zabrakło czasu. | `UNKNOWN` |
+
+- `plan` jest podany przy `optimal` i `feasible`, a przy pozostałych statusach jest pusty.
+- `solveSeconds` to czas całego wywołania.
+- `optimalityGap` to luka optymalności, czyli o ile plan może być gorszy od najlepszego. To ułamek liczony według wzoru z [kryteriów](kryteria.md), więc 0,03 oznacza 3%. Puste pole oznacza, że jej nie znamy. Przy `optimal` jest puste albo równe 0.
+- `reasons` wypełniamy tylko przy `infeasible`. Każda przyczyna ma regułę, zajęcia i zdanie dla planisty. Pusta lista oznacza, że program udowodnił brak planu, ale nie umiał wskazać przyczyny.
+
+Wywołanie przyjmuje dane, okres i limit czasu w sekundach:
+
+```python
+from krok.solver import solve_plan
+
+result = solve_plan(ds, od, do, 60)
+better = solve_plan(ds, od, do, 60, current_plan=result.plan, movable_assignment_ids={"SO-W-WJ-INF-inz-s3-W1#1"})
+```
+
+- `current_plan` i `movable_assignment_ids` podaje się przy poprawianiu planu. Drugi parametr to `id` przydziałów, które wolno przesuwać bez kary. Listę ustala wywołujący, bo solver nie zna zdarzeń.
+- Solver pomija krótkie blokady także wtedy, gdy planista wybierze „popraw plan” przy krótkiej zmianie. Wywołujący podaje mu wtedy kopię danych, w której `longChangeMinDays` w konfiguracji ma wartość 1, a jako okres podaje dni tej zmiany. Zapisanej konfiguracji nie zmienia.
+- Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę. Tak samo układa od nowa przydziały, które nie pasują już do danych, na przykład gdy zniknęła ich sala albo zmieniła się długość zajęć.
+- Każdy nowy plan dostaje nowe `planId`.
+
+Do czasu ukończenia #53 działa funkcja na próbę dla zestawów `mini` i `mini-zastepstwa`. W `mini` długa choroba dowolnego prowadzącego daje `infeasible`, bo nikt nie może go zastąpić. Zastępstwa pokazuje `mini-zastepstwa`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, po 20 próbach zwraca `unknown`, nawet jeśli zostało jeszcze trochę czasu.
+
+### Zapisany plan
+
+`SavedPlan` to plan razem z okresem, w którym ma obowiązywać, i zgodą planisty.
+
+```json
+{
+  "plan": { "planId": "plan-2026-11-02-1a2b3c4d", "rulesSnapshot": { "...": "..." }, "assignments": [] },
+  "from": "2026-11-02",
+  "to": "2026-11-29",
+  "status": "approved",
+  "approvedAt": "2026-10-30T12:15:00"
+}
+```
+
+- `status`: `proposal` (propozycja), `approved` (zatwierdzony) albo `rejected` (odrzucony).
+- `approvedAt` to chwila zatwierdzenia w czasie lokalnym. Jest podana tylko przy planie zatwierdzonym.
+- Jeśli na dany dzień przypada kilka zatwierdzonych planów, obowiązuje ten zatwierdzony najpóźniej. Po dacie `to` wraca więc poprzedni plan.
+
+### Decyzja
+
+`Decision` zapisuje, co program zrobił po zdarzeniu albo po poleceniu „Ułóż plan”. Trzy kroki uzasadnienia są osobnymi polami: co się stało, co z tego wynika i co proponujemy.
+
+```json
+{
+  "id": "D-0001",
+  "eventId": "E-0002",
+  "from": "2026-11-02",
+  "to": "2026-11-29",
+  "whatHappened": "Dr Jana Kowalskiego nie będzie przez 4 tygodnie. Dotyczy to jednych zajęć.",
+  "affectedAssignmentIds": ["BD-L-WJ-INF-inz-s3-L1#1"],
+  "consequence": "Nieobecność jest długa, więc zajęcia potrzebują zastępcy albo innego terminu.",
+  "reaction": "repairPlan",
+  "reactionReason": "Proponujemy poprawić plan, bo zmiana trwa co najmniej 14 dni.",
+  "uncertainties": ["Zabrakło czasu na lepszy plan."],
+  "proposedPlanId": "plan-2026-11-02-1a2b3c4d",
+  "status": "pending",
+  "chosenBy": "program",
+  "createdAt": "2026-10-30T12:00:00",
+  "resolvedAt": null
+}
+```
+
+| Krok | Pola |
+|---|---|
+| Co się stało | `whatHappened`, `affectedAssignmentIds` |
+| Co z tego wynika | `consequence` |
+| Co proponujemy | `reaction`, `reactionReason`, `proposedPlanId` |
+
+- `reaction`: `keepPlan` (plan zostaje) albo `repairPlan` (popraw plan).
+- Przy zwykłym „Ułóż plan” nie ma zdarzenia, więc `eventId` i `reaction` są puste, a `chosenBy` to `planner`. Pole `reactionReason` opisuje wtedy, co program proponuje.
+- `status`: `pending` (czeka), `approved` (zatwierdzona) albo `rejected` (odrzucona). `resolvedAt` jest puste tylko wtedy, gdy decyzja czeka.
+- `keepPlan` nic nie zmienia i nie wymaga zgody. Taka decyzja od razu ma status `approved`, a `resolvedAt` jest równe `createdAt`. Nie ma też proponowanego planu. Może dostać status `rejected`, gdy planista wybierze zamiast niej drugą reakcję.
+- Decyzji `repairPlan` bez proponowanego planu, na przykład gdy planu nie da się ułożyć, nie można zatwierdzić.
+- `chosenBy`: `program` albo `planner`. Gdy planista wybierze drugą reakcję, powstaje nowa decyzja z tym samym `eventId`.
+- Zdania układa zwykły kod z szablonu, nie AI.
+
 ### Raport
 
 Wartości metryk z [kryteriów](kryteria.md) (#3) (twarde naruszenia, okienka, przejścia itd.) plus lista naruszeń:
@@ -342,7 +449,11 @@ Ten sam plan filtrowany per grupa (razem z przodkami), per prowadzący, per sala
 
 ### Terminarz
 
-Plan rozwinięty na konkretne daty po zastosowaniu kalendarza: lista `{ planId, assignmentId, date, status, exceptionIds }`.
+Plan rozwinięty na konkretne daty po zastosowaniu kalendarza. Jedna pozycja to `ScheduledMeeting` (`src/krok/model/schedule.py`). Rozwijanie planu na daty powstanie w #54.
+
+```json
+{ "planId": "plan-2026-11-02-1a2b3c4d", "assignmentId": "BD-L-WJ-INF-inz-s3-L1#1", "date": "2026-11-11", "status": "cancelled", "exceptionIds": ["swieto-niepodleglosci"] }
+```
 
 - `status`: `held` | `cancelled` | `needsMove`, zgodnie z kolejnością z sekcji o wyjątkach.
 - `exceptionIds`: `id` wszystkich wyjątków obejmujących spotkanie, nie tylko tego, który zdecydował o statusie.

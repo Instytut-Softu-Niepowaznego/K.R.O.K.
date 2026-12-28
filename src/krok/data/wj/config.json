@@ -47,6 +47,7 @@
   ],
   "walkingSpeedKmh": 5,
   "routeFactor": 1.3,
+  "longChangeMinDays": 14,
   "rules": [
     {
       "id": "spojnosc-planu",
