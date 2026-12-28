@@ -1,0 +1,7 @@
+extends = "mini"
+name = "mini-zastepstwa"
+description = "Jak mini, ale z większą liczbą prowadzących, żeby po długiej chorobie dało się znaleźć zastępstwo"
+
+[lecturers]
+slack = 2.0
+pool_share = 0.0

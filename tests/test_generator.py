@@ -7,7 +7,7 @@ from krok.generator.core import load_generated
 from krok.model import dataset_from_files, reference_errors
 
 
-@pytest.mark.parametrize("name", ["mini", "kierunek", "wydzial", "edge-cases"])
+@pytest.mark.parametrize("name", ["mini", "mini-zastepstwa", "kierunek", "wydzial", "edge-cases"])
 def test_preset_is_consistent_and_roundtrips(name, tmp_path):
   """Preset daje dane bez błędów odwołań, które po zapisie i odczycie są takie same."""
   r = generate(load_preset(name))

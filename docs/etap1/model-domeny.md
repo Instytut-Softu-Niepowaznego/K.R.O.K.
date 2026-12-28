@@ -369,7 +369,7 @@ better = solve_plan(ds, od, do, 60, current_plan=result.plan, movable_assignment
 - Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę. Tak samo układa od nowa przydziały, które nie pasują już do danych, na przykład gdy zniknęła ich sala albo zmieniła się długość zajęć.
 - Każdy nowy plan dostaje nowe `planId`.
 
-Do czasu ukończenia #53 działa funkcja na próbę dla zestawu `mini`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, po 20 próbach zwraca `unknown`, nawet jeśli zostało jeszcze trochę czasu.
+Do czasu ukończenia #53 działa funkcja na próbę dla zestawów `mini` i `mini-zastepstwa`. W `mini` długa choroba dowolnego prowadzącego daje `infeasible`, bo nikt nie może go zastąpić. Zastępstwa pokazuje `mini-zastepstwa`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, po 20 próbach zwraca `unknown`, nawet jeśli zostało jeszcze trochę czasu.
 
 ### Zapisany plan
 

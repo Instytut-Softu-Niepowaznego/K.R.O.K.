@@ -55,7 +55,7 @@ W projekcie budynki i sale wpisujemy ręcznie z rzeczywistości (#6). Resztę da
 | System zewnętrzny | Kierunek | Jak |
 |---|---|---|
 | Pliki wejściowe (JSON/CSV) | wejście | import i czyszczenie w percepcji (#9) |
-| Generator danych | wejście | pliki w formacie z #1, presety `mini`, `kierunek`, `wydzial`, `edge-cases` (#7) |
+| Generator danych | wejście | pliki w formacie z #1, presety `mini`, `mini-zastepstwa`, `kierunek`, `wydzial`, `edge-cases` (#7) |
 | Strumień zdarzeń | wejście | JSONL `timestamp`, `type`, `payload` (#8) |
 | Model językowy | w obie strony | API zgodne z OpenAI, adres i model w `.env` (domyślnie lokalny) |
 | Solver CP-SAT | w obie strony | narzędzie `solve_plan` w harnessie ([decyzja 001](../decyzje/001-solver.md)) |
