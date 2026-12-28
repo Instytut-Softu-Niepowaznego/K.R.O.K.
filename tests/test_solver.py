@@ -1,0 +1,73 @@
+import datetime as dt
+
+from krok.generator import generate, load_preset
+from krok.model import ResourceBlock, Scope, SolveResult
+from krok.solver import solve_plan
+from krok.validation import validate
+
+FROM, TO = dt.date(2026, 11, 2), dt.date(2026, 11, 29)
+
+
+def mini():
+  return generate(load_preset("mini")).dataset
+
+
+def with_block(ds, days: int, start: dt.date = FROM, **scope):
+  block = ResourceBlock(id=f"blokada-{days}", type="resourceBlock", from_=start, to=start + dt.timedelta(days=days - 1),
+                        scope=Scope(**scope))
+  calendar = ds.calendar.model_copy(update={"exceptions": [*ds.calendar.exceptions, block]})
+  return ds.model_copy(update={"calendar": calendar})
+
+
+def by_id(plan):
+  return {a.id: a for a in plan.assignments}
+
+
+def test_builds_plan_and_moves_only_assignments_hit_by_long_block():
+  ds = mini()
+  result = solve_plan(ds, FROM, TO, 60)
+  assert (result.status, result.reasons) == ("feasible", [])
+  assert len(result.plan.assignments) == 24 and validate(result.plan, ds).valid
+  assert SolveResult.model_validate_json(result.model_dump_json()) == result
+
+  room = result.plan.assignments[0].room_id
+  hit = {a.id for a in result.plan.assignments if a.room_id == room}
+  for ignored in (with_block(ds, 13, room_ids=[room]), with_block(ds, 14, TO + dt.timedelta(days=1), room_ids=[room])):
+    assert solve_plan(ignored, FROM, TO, 60).plan.assignments == result.plan.assignments
+
+  repaired = solve_plan(with_block(ds, 14, room_ids=[room]), FROM, TO, 60, current_plan=result.plan,
+                        movable_assignment_ids=hit)
+  before, after = by_id(result.plan), by_id(repaired.plan)
+  assert repaired.status == "feasible" and validate(repaired.plan, ds).valid
+  assert repaired.plan.plan_id != result.plan.plan_id
+  assert {i for i in before if before[i] != after[i]} == hit
+  assert room not in {a.room_id for a in after.values()}
+
+  out_of_time = solve_plan(ds, FROM, TO, 0)
+  assert (out_of_time.status, out_of_time.plan, out_of_time.reasons) == ("unknown", None, [])
+
+
+def test_long_illness_gives_substitute_or_reason_for_planner():
+  ds = mini()
+  plan = solve_plan(ds, FROM, TO, 60).plan
+  only_lecturer = next(lec for lec in ds.lecturers if lec.competences == ["systemy-operacyjne"])
+  hit = {a.id for a in plan.assignments if a.lecturer_id == only_lecturer.id}
+  sick = with_block(ds, 28, lecturer_ids=[only_lecturer.id])
+  failed = solve_plan(sick, FROM, TO, 60, current_plan=plan, movable_assignment_ids=hit)
+  assert (failed.status, failed.plan) == ("infeasible", None)
+  [reason] = failed.reasons
+  assert reason.rule_id == "blokady-zasobow"
+  assert set(reason.class_ids) == {a.class_id for a in plan.assignments if a.id in hit}
+  assert only_lecturer.name in reason.message
+
+  algorithms = next(s for s in ds.subjects if s.competence == "algorytmy")
+  algorithms.lecturer_pools = None
+  sick_id, substitute = (lec for lec in ds.lecturers if "algorytmy" in lec.competences)
+  substitute.max_units_weekly = 40
+  hit = {a.id for a in plan.assignments if a.lecturer_id == sick_id.id}
+  sick = with_block(ds, 28, lecturer_ids=[sick_id.id])
+  repaired = solve_plan(sick, FROM, TO, 60, current_plan=plan, movable_assignment_ids=hit)
+  before, after = by_id(plan), by_id(repaired.plan)
+  assert hit and {after[i].lecturer_id for i in hit} == {substitute.id}
+  assert all(before[i] == after[i] for i in before.keys() - hit)
+  assert validate(repaired.plan, ds).valid

@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from krok.model import (Building, Calendar, Class, Config, Faculty, Group, Lecturer, Plan, PlanReport, Program, Room,
-                        RulesSnapshot, StudyField, Subject, reference_errors)
+from krok.model import (Building, Calendar, Class, Config, Decision, Faculty, Group, Lecturer, Plan, PlanReport, Program,
+                        Room, RulesSnapshot, SavedPlan, ScheduledMeeting, SolveResult, StudyField, Subject, reference_errors)
 from krok.model.config import BreakOverride, Rule
 from krok.model.calendar import ResourceBlock
 from krok.model.events import RoomUnavailablePayload
@@ -51,6 +51,31 @@ def test_doc_examples_match_model():
                     (ResourceBlock, {"id": "b", "type": "resourceBlock", **period}),
                     (RoomUnavailablePayload, {"roomId": "P1-102", **period}),
                     (BreakOverride, {"from": "12:00", "to": "12:00"})]:
+    with pytest.raises(ValidationError):
+      cls.model_validate(data)
+
+
+def test_planning_formats_accept_doc_examples_and_reject_contradictions():
+  examples = doc_examples(abbreviated=True)
+  config = Config.model_validate({**doc_examples()[0], **doc_examples()[1], "roomTypes": [], "walkingSpeedKmh": 5, "routeFactor": 1.3})
+  assert config.long_change_min_days == 14
+  plan = {"planId": "p", "rulesSnapshot": RulesSnapshot.from_config(config).model_dump(mode="json")}
+  saved = {**next(e for e in examples if "approvedAt" in e), "plan": plan}
+  failed = next(e for e in examples if "solveSeconds" in e)
+  decision = next(e for e in examples if "whatHappened" in e)
+  meeting = next(e for e in examples if "exceptionIds" in e)
+  keep = {**decision, "reaction": "keepPlan", "proposedPlanId": None, "status": "approved", "resolvedAt": decision["createdAt"]}
+  build = {**decision, "eventId": None, "reaction": None, "chosenBy": "planner"}
+  for cls, data in [(SavedPlan, saved), (SolveResult, failed), (SolveResult, {"status": "optimal", "plan": plan, "solveSeconds": 1}),
+                    (Decision, decision), (Decision, keep), (Decision, build), (ScheduledMeeting, meeting)]:
+    parsed = cls.model_validate(data)
+    assert cls.model_validate_json(parsed.model_dump_json()) == parsed
+
+  for cls, data in [(SavedPlan, {**saved, "approvedAt": None}), (SavedPlan, {**saved, "to": "2026-01-01"}),
+                    (SolveResult, {**failed, "status": "feasible"}), (SolveResult, {**failed, "plan": plan}),
+                    (SolveResult, {**failed, "status": "unknown"}), (Decision, {**decision, "reaction": None}),
+                    (Decision, {**decision, "status": "approved"}), (Decision, {**keep, "status": "pending", "resolvedAt": None}),
+                    (Decision, {**keep, "proposedPlanId": "p"}), (ScheduledMeeting, {**meeting, "status": "moved"})]:
     with pytest.raises(ValidationError):
       cls.model_validate(data)
 

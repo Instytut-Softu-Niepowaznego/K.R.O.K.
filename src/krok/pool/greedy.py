@@ -10,6 +10,7 @@ Pula (`pool.py`) i tak sprawdza każdy plan walidatorem z #36.
 import math
 import random
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from krok.model import Assignment, Dataset, Plan, RulesSnapshot, to_hhmm, to_minutes
@@ -78,7 +79,7 @@ class _Busy:
 
 
 def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], rng: random.Random, plan_id: str,
-               noise: float = 0.5) -> Plan:
+               noise: float = 0.5, kept: Sequence[Assignment] = ()) -> Plan:
   """Plan wszystkich zajęć. PlacementError, gdy któregoś spotkania nie da się umieścić.
 
   Godziny startu to `allowedStartTimes` albo co `startStepMinutes` od początku dnia, jak w regule `godziny-dnia`.
@@ -114,6 +115,13 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
   left = {lec.id: lec.max_units_weekly for lec in ds.lecturers}
   busy = _Busy(ds, state)
   subjects = {s.id: s for s in ds.subjects}
+  buildings_by_room = {r.id: r.building_id for r in ds.rooms}
+
+  def occupy(a: Assignment) -> None:
+    start = to_minutes(a.start)
+    left[a.lecturer_id] -= a.units
+    keys = [("L", a.lecturer_id), ("R", a.room_id), *(("G", leaf) for leaf in leaves[a.group_id])]
+    busy.add(keys, a.day, Slot(start, meeting_end(grid, start, a.units), buildings_by_room[a.room_id]), a.units)
 
   def competent(c, lid: str) -> bool:
     """Kompetencja i pula jak w regule `kompetencja-prowadzacego`. Percepcja przyjmuje przydział na sztywno bez tego
@@ -177,19 +185,23 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
               found = (s, day, start, end, lid, room)
     return found
 
-  out = []
+  for a in kept:
+    occupy(a)
+  kept_ids = {a.id for a in kept}
+  kept_lecturers = {a.class_id: a.lecturer_id for a in kept}
+  out = list(kept)
   order = sorted(ds.classes, key=lambda c: (len(state.classes[c.id].available), rng.random()))
   for c in order:
-    choices = list(state.classes[c.id].available)
-    for n in range(1, c.meetings_per_week + 1):
-      found = best(c, choices, c.meetings_per_week - n + 1)
+    choices = [kept_lecturers[c.id]] if c.id in kept_lecturers else list(state.classes[c.id].available)
+    missing = [n for n in range(1, c.meetings_per_week + 1) if f"{c.id}#{n}" not in kept_ids]
+    for placed, n in enumerate(missing):
+      found = best(c, choices, len(missing) - placed)
       if found is None:
         raise PlacementError(c.id)
-      _, day, start, end, lid, room = found
+      _, day, start, _, lid, room = found
       choices = [lid]
-      left[lid] -= c.units_per_meeting
-      keys = [("L", lid), ("R", room.id), *(("G", leaf) for leaf in leaves[c.group_id])]
-      busy.add(keys, day, Slot(start, end, room.building_id), c.units_per_meeting)
-      out.append(Assignment(id=f"{c.id}#{n}", class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=room.id,
-                            day=day, start=to_hhmm(start), units=c.units_per_meeting, parity=c.parity))
+      assignment = Assignment(id=f"{c.id}#{n}", class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=room.id,
+                              day=day, start=to_hhmm(start), units=c.units_per_meeting, parity=c.parity)
+      occupy(assignment)
+      out.append(assignment)
   return Plan(plan_id=plan_id, rules_snapshot=RulesSnapshot.from_config(config), assignments=out)
