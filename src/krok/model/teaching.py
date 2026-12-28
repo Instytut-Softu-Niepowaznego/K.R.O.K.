@@ -40,3 +40,7 @@ class Class(Model):
   @property
   def meetings_per_week(self) -> int:
     return self.units_per_week // self.units_per_meeting
+
+  @property
+  def meeting_ids(self) -> list[str]:
+    return [f"{self.id}#{n}" for n in range(1, self.meetings_per_week + 1)]

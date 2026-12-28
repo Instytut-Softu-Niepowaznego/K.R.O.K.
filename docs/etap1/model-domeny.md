@@ -337,7 +337,7 @@ Funkcja `solve_plan` z `krok.solver` zawsze zwraca obiekt `SolveResult` (`src/kr
     {
       "ruleId": "blokady-zasobow",
       "classIds": ["SO-W-WJ-INF-inz-s3-W1", "SO-L-WJ-INF-inz-s3-L1"],
-      "message": "Od 2026-11-02 do 2026-11-29 nie ma kto poprowadzić zajęć (Systemy operacyjne, liczba zajęć: 2). Długa nieobecność: dr Jan Kowalski."
+      "message": "Od 2026-11-02 do 2026-11-29 nie da się ułożyć zajęć: Systemy operacyjne (liczba zajęć: 2). Długa niedostępność: prowadzący dr Jan Kowalski."
     }
   ]
 }
@@ -348,7 +348,7 @@ Funkcja `solve_plan` z `krok.solver` zawsze zwraca obiekt `SolveResult` (`src/kr
 | `optimal` | To najlepszy możliwy plan. | `OPTIMAL` |
 | `feasible` | Plan jest poprawny, ale nie wiadomo, czy jest najlepszy. | `FEASIBLE` |
 | `infeasible` | Planu nie da się ułożyć. | `INFEASIBLE` |
-| `unknown` | Zabrakło czasu i nie wiadomo, czy plan istnieje. | `UNKNOWN` |
+| `unknown` | Nie wiadomo, czy plan istnieje. Zwykle zabrakło czasu. | `UNKNOWN` |
 
 - `plan` jest podany przy `optimal` i `feasible`, a przy pozostałych statusach jest pusty.
 - `solveSeconds` to czas całego wywołania.
@@ -365,10 +365,10 @@ better = solve_plan(ds, od, do, 60, current_plan=result.plan, movable_assignment
 ```
 
 - `current_plan` i `movable_assignment_ids` podaje się przy poprawianiu planu. Drugi parametr to `id` przydziałów, które wolno przesuwać bez kary. Listę ustala wywołujący, bo solver nie zna zdarzeń.
-- Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę.
+- Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę. Tak samo układa od nowa przydziały, których sali albo prowadzącego nie ma już w danych.
 - Każdy nowy plan dostaje nowe `planId`.
 
-Do czasu ukończenia #53 działa funkcja na próbę dla zestawu `mini`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, zwraca `unknown`.
+Do czasu ukończenia #53 działa funkcja na próbę dla zestawu `mini`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, po 20 próbach zwraca `unknown`, nawet jeśli zostało jeszcze trochę czasu.
 
 ### Zapisany plan
 
@@ -421,7 +421,7 @@ Do czasu ukończenia #53 działa funkcja na próbę dla zestawu `mini`. Układa 
 - `reaction`: `keepPlan` (plan zostaje) albo `repairPlan` (popraw plan).
 - Przy zwykłym „Ułóż plan” nie ma zdarzenia, więc `eventId` i `reaction` są puste, a `chosenBy` to `planner`. Pole `reactionReason` opisuje wtedy, co program proponuje.
 - `status`: `pending` (czeka), `approved` (zatwierdzona) albo `rejected` (odrzucona). `resolvedAt` jest puste tylko wtedy, gdy decyzja czeka.
-- `keepPlan` nic nie zmienia i nie wymaga zgody. Taka decyzja od razu ma status `approved`, a `resolvedAt` jest równe `createdAt`. Nie ma też proponowanego planu.
+- `keepPlan` nic nie zmienia i nie wymaga zgody. Taka decyzja od razu ma status `approved`, a `resolvedAt` jest równe `createdAt`. Nie ma też proponowanego planu. Może dostać status `rejected`, gdy planista wybierze zamiast niej drugą reakcję.
 - Decyzji `repairPlan` bez proponowanego planu, na przykład gdy planu nie da się ułożyć, nie można zatwierdzić.
 - `chosenBy`: `program` albo `planner`. Gdy planista wybierze drugą reakcję, powstaje nowa decyzja z tym samym `eventId`.
 - Zdania układa zwykły kod z szablonu, nie AI.

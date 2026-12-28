@@ -193,14 +193,14 @@ def build_plan(ds: Dataset, state: EnvironmentState, weights: dict[str, float], 
   order = sorted(ds.classes, key=lambda c: (len(state.classes[c.id].available), rng.random()))
   for c in order:
     choices = [kept_lecturers[c.id]] if c.id in kept_lecturers else list(state.classes[c.id].available)
-    missing = [n for n in range(1, c.meetings_per_week + 1) if f"{c.id}#{n}" not in kept_ids]
-    for placed, n in enumerate(missing):
-      found = best(c, choices, len(missing) - placed)
+    missing = [i for i in c.meeting_ids if i not in kept_ids]
+    for index, meeting_id in enumerate(missing):
+      found = best(c, choices, len(missing) - index)
       if found is None:
         raise PlacementError(c.id)
       _, day, start, _, lid, room = found
       choices = [lid]
-      assignment = Assignment(id=f"{c.id}#{n}", class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=room.id,
+      assignment = Assignment(id=meeting_id, class_id=c.id, group_id=c.group_id, lecturer_id=lid, room_id=room.id,
                               day=day, start=to_hhmm(start), units=c.units_per_meeting, parity=c.parity)
       occupy(assignment)
       out.append(assignment)
