@@ -5,3 +5,5 @@ plans/
 data/generated/
 data/*.db
 data/*.feedback.jsonl
+web/node_modules/
+web/dist/
