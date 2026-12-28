@@ -73,7 +73,9 @@ def test_planning_formats_accept_doc_examples_and_reject_contradictions():
 
   for cls, data in [(SavedPlan, {**saved, "approvedAt": None}), (SavedPlan, {**saved, "to": "2026-01-01"}),
                     (SolveResult, {**failed, "status": "feasible"}), (SolveResult, {**failed, "plan": plan}),
-                    (SolveResult, {**failed, "status": "unknown"}), (Decision, {**decision, "reaction": None}),
+                    (SolveResult, {**failed, "status": "unknown"}),
+                    (SolveResult, {"status": "optimal", "plan": plan, "solveSeconds": 1, "optimalityGap": 0.5}),
+                    (Decision, {**decision, "reaction": None}),
                     (Decision, {**decision, "status": "approved"}), (Decision, {**keep, "status": "pending", "resolvedAt": None}),
                     (Decision, {**keep, "proposedPlanId": "p"}), (ScheduledMeeting, {**meeting, "status": "moved"})]:
     with pytest.raises(ValidationError):

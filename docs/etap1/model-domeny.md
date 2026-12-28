@@ -352,7 +352,7 @@ Funkcja `solve_plan` z `krok.solver` zawsze zwraca obiekt `SolveResult` (`src/kr
 
 - `plan` jest podany przy `optimal` i `feasible`, a przy pozostałych statusach jest pusty.
 - `solveSeconds` to czas całego wywołania.
-- `optimalityGap` to luka optymalności, czyli o ile plan może być gorszy od najlepszego. Puste pole oznacza, że jej nie znamy.
+- `optimalityGap` to luka optymalności, czyli o ile plan może być gorszy od najlepszego. To ułamek liczony według wzoru z [kryteriów](kryteria.md), więc 0,03 oznacza 3%. Puste pole oznacza, że jej nie znamy. Przy `optimal` jest puste albo równe 0.
 - `reasons` wypełniamy tylko przy `infeasible`. Każda przyczyna ma regułę, zajęcia i zdanie dla planisty. Pusta lista oznacza, że program udowodnił brak planu, ale nie umiał wskazać przyczyny.
 
 Wywołanie przyjmuje dane, okres i limit czasu w sekundach:
@@ -365,7 +365,8 @@ better = solve_plan(ds, od, do, 60, current_plan=result.plan, movable_assignment
 ```
 
 - `current_plan` i `movable_assignment_ids` podaje się przy poprawianiu planu. Drugi parametr to `id` przydziałów, które wolno przesuwać bez kary. Listę ustala wywołujący, bo solver nie zna zdarzeń.
-- Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę. Tak samo układa od nowa przydziały, których sali albo prowadzącego nie ma już w danych.
+- Solver pomija krótkie blokady także wtedy, gdy planista wybierze „popraw plan” przy krótkiej zmianie. Wywołujący podaje mu wtedy kopię danych, w której `longChangeMinDays` w konfiguracji ma wartość 1, a jako okres podaje dni tej zmiany. Zapisanej konfiguracji nie zmienia.
+- Zajęcia, które są w danych, ale nie ma ich w obecnym planie (na przykład zajęcia nowej grupy), solver dokłada do planu. Nie trzeba ich wpisywać na listę. Tak samo układa od nowa przydziały, które nie pasują już do danych, na przykład gdy zniknęła ich sala albo zmieniła się długość zajęć.
 - Każdy nowy plan dostaje nowe `planId`.
 
 Do czasu ukończenia #53 działa funkcja na próbę dla zestawu `mini`. Układa plan prostą metodą, więc nigdy nie zwraca `optimal`. Przy poprawianiu przenosi tylko podane zajęcia. Gdy bez ruszenia pozostałych nie umie ułożyć planu, po 20 próbach zwraca `unknown`, nawet jeśli zostało jeszcze trochę czasu.

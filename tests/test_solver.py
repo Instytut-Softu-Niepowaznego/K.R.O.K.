@@ -52,13 +52,19 @@ def test_long_illness_gives_substitute_or_reason_for_planner():
   plan = solve_plan(ds, FROM, TO, 60).plan
   only_lecturer = next(lec for lec in ds.lecturers if lec.competences == ["systemy-operacyjne"])
   hit = {a.id for a in plan.assignments if a.lecturer_id == only_lecturer.id}
-  sick = with_block(ds, 28, lecturer_ids=[only_lecturer.id])
+  other_room = next(r.id for r in ds.rooms if r.type == "lab-it")
+  sick = with_block(with_block(ds, 28, lecturer_ids=[only_lecturer.id]), 30, room_ids=[other_room])
   failed = solve_plan(sick, FROM, TO, 60, current_plan=plan, movable_assignment_ids=hit)
   assert (failed.status, failed.plan) == ("infeasible", None)
   [reason] = failed.reasons
   assert reason.rule_id == "blokady-zasobow"
   assert set(reason.class_ids) == {a.class_id for a in plan.assignments if a.id in hit}
-  assert only_lecturer.name in reason.message
+  assert only_lecturer.name in reason.message and other_room not in reason.message
+
+  short = with_block(ds, 2, lecturer_ids=[only_lecturer.id])
+  assert solve_plan(short, FROM, TO, 60).status == "feasible"
+  forced = short.model_copy(update={"config": ds.config.model_copy(update={"long_change_min_days": 1})})
+  assert solve_plan(forced, FROM, FROM + dt.timedelta(days=1), 60).status == "infeasible"
 
   algorithms = next(s for s in ds.subjects if s.competence == "algorytmy")
   algorithms.lecturer_pools = None
