@@ -25,8 +25,8 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
   state, report = analyze(ds)
   obstacles = _errors(report)
   if obstacles:
-    return SolveResult(status="infeasible", solve_seconds=perf_counter() - started,
-                       reasons=_reasons(obstacles, ds, from_, to))
+    reasons = _reasons(obstacles, ds, from_, to)
+    return SolveResult(status="infeasible", solve_seconds=perf_counter() - started, reasons=reasons)
 
   kept = _kept(ds, current_plan, movable_assignment_ids) if current_plan else []
   plan_id = f"plan-{from_}-{uuid4().hex[:8]}"

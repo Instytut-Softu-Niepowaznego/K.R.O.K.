@@ -42,6 +42,8 @@ class Decision(Model):
         raise ValueError(f"{self.id}: keepPlan nie ma proponowanego planu")
       if self.status == "pending":
         raise ValueError(f"{self.id}: keepPlan nie czeka na zgodę")
+      if self.status == "approved" and self.resolved_at != self.created_at:
+        raise ValueError(f"{self.id}: zatwierdzony keepPlan ma resolvedAt równe createdAt")
     elif self.status == "approved" and self.proposed_plan_id is None:
       raise ValueError(f"{self.id}: nie można zatwierdzić decyzji bez planu")
     return self

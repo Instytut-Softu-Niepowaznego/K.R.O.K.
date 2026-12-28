@@ -32,7 +32,7 @@ Schematy to modele pydantic w `src/krok/model/events.py`: `parse_event(linia_alb
 | `groupSizeChanged` | `groupId`, `size`, `effectiveFrom` | ponowne planowanie, możliwa zmiana sali |
 | `groupAdded` | `group` (encja `Group`), `classes` (jej zajęcia, może być pusta lista) | ponowne planowanie |
 | `subjectAdded` | `subject` (encja `Subject`), `classes` (co najmniej jedne zajęcia) | ponowne planowanie |
-| `calendarExceptionAdded` | `exception` (wyjątek z `calendar.json`, np. dzień rektorski) | przez kalendarz: zmienia tylko listę zajęć z datami |
+| `calendarExceptionAdded` | `exception` (wyjątek z `calendar.json`, np. dzień rektorski) | święto, dzień rektorski i zamiana dnia zmieniają tylko listę zajęć z datami, a `resourceBlock` działa jak `roomUnavailable`: krótka blokada zostawia plan bez zmian, długa tworzy propozycję |
 
 `groupSizeChanged` zmienia tylko podaną grupę. Rozmiary przodków nie są przeliczane, bo model nie wymaga, żeby suma dzieci była równa rodzicowi.
 
