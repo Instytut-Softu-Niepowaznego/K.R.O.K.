@@ -1,7 +1,7 @@
 import datetime as dt
 
 from krok.generator import generate, load_preset
-from krok.model import ResourceBlock, Scope, SolveResult
+from krok.model import Availability, BreakOverride, ResourceBlock, Scope, SolveResult
 from krok.solver import solve_plan
 from krok.validation import validate
 
@@ -132,3 +132,67 @@ def test_solves_kierunek_within_time_limit_and_obeys_config_rules():
   })
   relaxed_res = solve_plan(relaxed, FROM, TO, 30)
   assert relaxed_res.status in ("optimal", "feasible") and validate(relaxed_res.plan, relaxed).valid
+
+
+def test_handles_break_overrides_tight_windows_disabled_room_collisions_and_grown_groups():
+  base = dataset("mini")
+
+  ds_ovr = base.model_copy(deep=True)
+  c1, c2 = ds_ovr.classes[0], ds_ovr.classes[1]
+  c1.units_per_week = c1.units_per_meeting = 1
+  c2.units_per_week = c2.units_per_meeting = 1
+  c1.lecturer_id = c2.lecturer_id = ds_ovr.lecturers[0].id
+  for s in ds_ovr.subjects:
+    s.lecturer_pools = None
+  ds_ovr.lecturers[0].competences = sorted({s.competence for s in ds_ovr.subjects})
+  ds_ovr.lecturers[0].availability = [Availability(day="Pn", from_="08:00", to="09:50")]
+  ds_ovr.classes = [c1, c2]
+  ds_ovr.config.time_grid.breaks.min_between_classes_minutes = 10
+  ds_ovr.config.time_grid.breaks.overrides = [BreakOverride(from_="08:40", to="09:00", min_between_classes_minutes=0)]
+  res_ovr = solve_plan(ds_ovr, FROM, TO, 10)
+  assert res_ovr.status in ("optimal", "feasible") and validate(res_ovr.plan, ds_ovr).valid
+
+  ds_exact = base.model_copy(deep=True)
+  c_two = ds_exact.classes[0]
+  c_two.units_per_week = c_two.units_per_meeting = 2
+  c_two.lecturer_id = ds_exact.lecturers[0].id
+  for s in ds_exact.subjects:
+    s.lecturer_pools = None
+  ds_exact.lecturers[0].competences = sorted({s.competence for s in ds_exact.subjects})
+  ds_exact.lecturers[0].availability = [Availability(day="Pn", from_="08:00", to="09:40")]
+  ds_exact.classes = [c_two]
+  res_exact = solve_plan(ds_exact, FROM, TO, 10)
+  assert res_exact.status in ("optimal", "feasible") and validate(res_exact.plan, ds_exact).valid
+
+  ds_brk = base.model_copy(deep=True)
+  labs = [c for c in ds_brk.classes if c.room_type == "lab-it"]
+  ca, cb = labs[0], next(c for c in labs[1:] if c.group_id != labs[0].group_id)
+  ca.units_per_week = ca.units_per_meeting = 1
+  cb.units_per_week = cb.units_per_meeting = 1
+  ca.lecturer_id, cb.lecturer_id = ds_brk.lecturers[0].id, ds_brk.lecturers[1].id
+  for s in ds_brk.subjects:
+    s.lecturer_pools = None
+  for lec in ds_brk.lecturers[:2]:
+    lec.competences = sorted({s.competence for s in ds_brk.subjects})
+  ds_brk.lecturers[0].availability = [Availability(day="Pn", from_="08:00", to="08:45")]
+  ds_brk.lecturers[1].availability = [Availability(day="Pn", from_="08:50", to="09:35")]
+  ds_brk.classes = [ca, cb]
+  ds_brk.config.time_grid.breaks.min_between_classes_minutes = 10
+  for r in ds_brk.config.rules:
+    if r.id == "kolizja-sal":
+      r.enabled = False
+  res_brk = solve_plan(ds_brk, FROM, TO, 10)
+  assert res_brk.status in ("optimal", "feasible") and validate(res_brk.plan, ds_brk).valid
+
+  ds_grow = base.model_copy(deep=True)
+  old_plan = solve_plan(ds_grow, FROM, TO, 30).plan
+  rooms_by_id = {r.id: r for r in ds_grow.rooms}
+  target_a = next(
+    a for a in old_plan.assignments
+    if any(r.type == rooms_by_id[a.room_id].type and r.capacity > rooms_by_id[a.room_id].capacity for r in ds_grow.rooms)
+  )
+  for g in ds_grow.groups:
+    if g.id == target_a.group_id:
+      g.size = rooms_by_id[target_a.room_id].capacity + 1
+  res_grow = solve_plan(ds_grow, FROM, TO, 30, current_plan=old_plan)
+  assert res_grow.status in ("optimal", "feasible") and validate(res_grow.plan, ds_grow).valid

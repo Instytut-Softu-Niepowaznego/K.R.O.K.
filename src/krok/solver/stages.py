@@ -87,7 +87,15 @@ def _build_start_vars(model: cp_model.CpModel, ctx: SolverContext, idx: int, sta
   return kv, esv, iv_sz, ev, ev - kv, mb_v
 
 
-def _max_meetings_in_window(grid, start: int, end: int, units: int, mb: int) -> int:
+def _min_possible_between(grid, check_break: bool) -> int:
+  if not check_break:
+    return 0
+  values = [grid.breaks.min_between_classes_minutes,
+            *(o.min_between_classes_minutes for o in grid.breaks.overrides if o.min_between_classes_minutes is not None)]
+  return min(values)
+
+
+def _max_meetings_in_window(grid, start: int, end: int, units: int, check_break: bool) -> int:
   day_start = to_minutes(grid.day_start)
   if grid.allowed_start_times is not None:
     starts = sorted(to_minutes(t) for t in grid.allowed_start_times if start <= to_minutes(t) < end)
@@ -99,7 +107,8 @@ def _max_meetings_in_window(grid, start: int, end: int, units: int, mb: int) -> 
   count = 0
   last_end = -10**9
   for e, s in intervals:
-    if s >= last_end + mb:
+    req = min_between(grid, s) if check_break else 0
+    if s >= last_end + req:
       count += 1
       last_end = e
   return count
@@ -110,7 +119,8 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
   ds = ctx.ds
   state = ctx.state
   grid = ds.config.time_grid
-  mb = grid.breaks.min_between_classes_minutes if ctx.enabled("przerwa-miedzy-zajeciami") else 0
+  check_break = ctx.enabled("przerwa-miedzy-zajeciami")
+  min_mb = _min_possible_between(grid, check_break)
   model = cp_model.CpModel()
   use_lec: dict[tuple[str, str], cp_model.IntVar] = {}
 
@@ -132,7 +142,7 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
   check_limit = ctx.enabled("limit-godzin-prowadzacego")
   check_avail = ctx.enabled("dostepnosc-prowadzacego")
   check_lec_col = ctx.enabled("kolizja-prowadzacych")
-  unit_1_dur = grid.unit_minutes + mb
+  check_day_hours = ctx.enabled("godziny-dnia")
   distinct_units = sorted({c.units_per_meeting for c in ds.classes})
 
   for lec in ds.lecturers:
@@ -143,14 +153,14 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
         model.add(sum(terms) <= lec.max_units_weekly)
         if lec.max_units_weekly > 0:
           model.add(sum(terms) * 100 <= max_load * lec.max_units_weekly)
-    if check_avail and check_lec_col:
+    if check_avail and check_lec_col and check_day_hours:
       av_days = state.lecturer_availability[lec.id]
       for mode, days in grid.days_by_study_mode.items():
         windows = [(s, e) for d in days for s, e in av_days.get(d, [])]
         if not windows:
           continue
         for u in distinct_units:
-          cap_u = sum(_max_meetings_in_window(grid, s, e, u, mb) for s, e in windows)
+          cap_u = sum(_max_meetings_in_window(grid, s, e, u, check_break) for s, e in windows)
           for w in ctx.weeks:
             terms_u = [c.meetings_per_week * use_lec[(c.id, lec.id)] for c in ds.classes
                        if (c.id, lec.id) in use_lec and state.classes[c.id].study_mode == mode
@@ -158,14 +168,15 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
             if terms_u:
               model.add(sum(terms_u) <= cap_u)
         av_min = sum(e - s for s, e in windows)
-        usable_1 = sum(((e - s + mb) // unit_1_dur) * unit_1_dur for s, e in windows)
+        padded_cap = sum(e - s + min_mb for s, e in windows)
         for w in ctx.weeks:
-          terms = [(state.classes[c.id].meeting_minutes + mb) * c.meetings_per_week * use_lec[(c.id, lec.id)]
+          terms = [(state.classes[c.id].meeting_minutes + min_mb) * c.meetings_per_week * use_lec[(c.id, lec.id)]
                    for c in ds.classes
                    if (c.id, lec.id) in use_lec and state.classes[c.id].study_mode == mode and c.parity in ("every", w)]
-          if terms and usable_1 > 0:
-            model.add(sum(terms) <= usable_1)
-            model.add(sum(terms) * 100 <= max_load * av_min)
+          if terms and padded_cap > 0:
+            model.add(sum(terms) <= padded_cap)
+            if av_min > 0:
+              model.add(sum(terms) * 100 <= max_load * av_min)
 
   model.minimize(max_load)
   solver = cp_model.CpSolver()
@@ -179,7 +190,8 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
   return status, chosen
 
 
-def find_infeasible_lecturers(ctx: SolverContext, chosen_lecturers: dict[str, str]) -> list[tuple[str, list[str]]]:
+def find_infeasible_lecturers(ctx: SolverContext, chosen_lecturers: dict[str, str],
+                              remaining) -> list[tuple[str, list[str]]]:
   if not ctx.enabled("kolizja-prowadzacych"):
     return []
   grid = ctx.ds.config.time_grid
@@ -190,6 +202,9 @@ def find_infeasible_lecturers(ctx: SolverContext, chosen_lecturers: dict[str, st
   for lid, idxs in by_lec.items():
     if len(idxs) <= 1:
       continue
+    rem = remaining()
+    if rem <= 0.05:
+      break
     model = cp_model.CpModel()
     day_iv: dict[tuple[int, str], cp_model.IntervalVar] = {}
     feasible_local = True
@@ -218,7 +233,7 @@ def find_infeasible_lecturers(ctx: SolverContext, chosen_lecturers: dict[str, st
         if len(ivs) > 1:
           model.add_no_overlap(ivs)
     solver = cp_model.CpSolver()
-    _configure_solver(solver, 0.5, small=True, probing=0)
+    _configure_solver(solver, min(0.5, rem), small=True, probing=0)
     if solver.solve(model) == cp_model.INFEASIBLE:
       bad.append((lid, sorted({ctx.meetings[i].cls.id for i in idxs})))
   return bad
@@ -339,9 +354,13 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
         if m.cls.parity in ("every", w):
           late_terms[w].append(lv)
 
+  scaled = _scaled_weights({
+    "gap": gap_w if gap_terms else 0.0,
+    "late": late_w if late_terms else 0.0,
+  })
   obj_parts = []
-  if gap_w > 0 and gap_terms:
-    wg = round(gap_w * WEIGHT_SCALE) * unit
+  if "gap" in scaled:
+    wg = scaled["gap"] * unit
     if len(ctx.weeks) == 1:
       obj_parts.append(wg * sum(gap_terms[ctx.weeks[0]]))
     else:
@@ -350,8 +369,8 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
         if gap_terms[w]:
           model.add(mg >= sum(gap_terms[w]))
       obj_parts.append(wg * mg)
-  if late_w > 0 and late_terms:
-    wl = round(late_w * WEIGHT_SCALE) * unit
+  if "late" in scaled:
+    wl = scaled["late"] * unit
     if len(ctx.weeks) == 1:
       obj_parts.append(wl * sum(late_terms[ctx.weeks[0]]))
     else:
@@ -362,6 +381,14 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
       obj_parts.append(wl * ml)
   if obj_parts:
     model.minimize(sum(obj_parts))
+
+
+def _scaled_weights(raw: dict[str, float]) -> dict[str, int]:
+  positive = [w for w in raw.values() if w > 0]
+  if not positive:
+    return {}
+  scale = min(10**6 / max(positive), WEIGHT_SCALE / min(positive))
+  return {k: max(1, round(w * scale)) for k, w in raw.items() if w > 0}
 
 
 def _disjoint_building_pairs(ctx: SolverContext, chosen_lecturers: dict[str, str]) -> list[tuple[int, int, int]]:
@@ -597,8 +624,10 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
   for m in ctx.meetings:
     s, e = schedule.start_of[m.index], schedule.end_of[m.index]
     if m.pinned is not None:
-      pinned_b = ctx.building_index[ctx.rooms_by_id[m.pinned.room_id].building_id]
-      elig_b = [pinned_b] if _room_unblocked(ctx, m.pinned.room_id, s, e) else []
+      pinned_room = ctx.rooms_by_id[m.pinned.room_id]
+      pinned_b = ctx.building_index[pinned_room.building_id]
+      fits_cap = not check_cap or pinned_room.capacity >= m.group_size
+      elig_b = [pinned_b] if fits_cap and _room_unblocked(ctx, pinned_room.id, s, e) else []
     else:
       elig_b = sorted({
         ctx.building_index[r.building_id]
@@ -639,11 +668,17 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
               in_b = [i for i in clq if (i, bi) in use_b]
               if len(in_b) <= 1:
                 continue
-              unblocked_at_pt = [r for r in brooms if not any(cs <= pt < ce for cs, ce in ctx.room_cuts.get(r.id, ()))]
               sizes = sorted({ctx.meetings[i].group_size for i in in_b}) if check_cap else [0]
               for sz in sizes:
-                cap = sum(1 for r in unblocked_at_pt if not check_cap or r.capacity >= sz)
-                terms = [use_b[(i, bi)] for i in in_b if not check_cap or ctx.meetings[i].group_size >= sz]
+                fitting = [i for i in in_b if not check_cap or ctx.meetings[i].group_size >= sz]
+                if len(fitting) <= 1:
+                  continue
+                cap = sum(
+                  1 for r in brooms
+                  if (not check_cap or r.capacity >= sz)
+                  and any(_room_unblocked(ctx, r.id, schedule.start_of[i], schedule.end_of[i]) for i in fitting)
+                )
+                terms = [use_b[(i, bi)] for i in fitting]
                 if len(terms) > cap:
                   model.add(sum(terms) <= cap)
 
@@ -731,17 +766,20 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
 def _conflicts_in_room(ctx: SolverContext, s1: int, e1: int, p1: str, s2: int, e2: int, p2: str) -> bool:
   if {p1, p2} == {"A", "B"}:
     return False
+  check_break = ctx.enabled("przerwa-miedzy-zajeciami")
   if s1 >= e2:
-    return s1 - e2 < meeting_min_between(ctx, s1)
+    return check_break and s1 - e2 < meeting_min_between(ctx, s1)
   if s2 >= e1:
-    return s2 - e1 < meeting_min_between(ctx, s2)
-  return True
+    return check_break and s2 - e1 < meeting_min_between(ctx, s2)
+  return ctx.enabled("kolizja-sal")
 
 
-def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_buildings: dict[int, int]) -> dict[int, str] | None:
+def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_buildings: dict[int, int],
+                 remaining) -> dict[int, str] | None:
   check_type = ctx.enabled("typ-sali")
   check_cap = ctx.enabled("pojemnosc-sali")
   check_sal = ctx.enabled("kolizja-sal")
+  check_break = ctx.enabled("przerwa-miedzy-zajeciami")
 
   by_btd: dict[tuple[str, str | None, str], list[int]] = defaultdict(list)
   for m in ctx.meetings:
@@ -752,13 +790,16 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
   room_of: dict[int, str] = {}
   for (b, rt, _), idxs in by_btd.items():
     cands = ctx.rooms_by_bt[(b, rt)]
-    if not check_sal:
+    if not check_sal and not check_break:
       for i in idxs:
         m = ctx.meetings[i]
+        s, e = schedule.start_of[i], schedule.end_of[i]
         if m.pinned is not None:
-          room_of[i] = m.pinned.room_id
+          pinned_room = ctx.rooms_by_id[m.pinned.room_id]
+          if (check_cap and pinned_room.capacity < m.group_size) or not _room_unblocked(ctx, pinned_room.id, s, e):
+            return None
+          room_of[i] = pinned_room.id
         else:
-          s, e = schedule.start_of[i], schedule.end_of[i]
           chosen = next((r.id for r in cands
                          if (not check_cap or r.capacity >= m.group_size) and _room_unblocked(ctx, r.id, s, e)), None)
           if chosen is None:
@@ -773,9 +814,13 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
     local_room: dict[int, str] = {}
 
     for i in pinned_idxs:
-      rid = ctx.meetings[i].pinned.room_id
-      s, e, par = schedule.start_of[i], schedule.end_of[i], ctx.meetings[i].cls.parity
-      if not _room_unblocked(ctx, rid, s, e) or any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, op in used[rid]):
+      m = ctx.meetings[i]
+      pinned_room = ctx.rooms_by_id[m.pinned.room_id]
+      rid = pinned_room.id
+      s, e, par = schedule.start_of[i], schedule.end_of[i], m.cls.parity
+      if ((check_cap and pinned_room.capacity < m.group_size)
+          or not _room_unblocked(ctx, rid, s, e)
+          or any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, op in used[rid])):
         return None
       used[rid].append((s, e, par))
       local_room[i] = rid
@@ -799,7 +844,7 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
       room_of.update(local_room)
       continue
 
-    exact = _assign_rooms_cpsat(ctx, schedule, idxs, cands)
+    exact = _assign_rooms_cpsat(ctx, schedule, idxs, cands, remaining)
     if exact is None:
       return None
     room_of.update(exact)
@@ -807,7 +852,11 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
   return room_of
 
 
-def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: list[int], cands: list) -> dict[int, str] | None:
+def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: list[int], cands: list,
+                        remaining) -> dict[int, str] | None:
+  rem = remaining()
+  if rem <= 0.05:
+    return None
   check_cap = ctx.enabled("pojemnosc-sali")
   model = cp_model.CpModel()
   xr: dict[tuple[int, str], cp_model.IntVar] = {}
@@ -815,7 +864,9 @@ def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: li
     m = ctx.meetings[i]
     s, e = schedule.start_of[i], schedule.end_of[i]
     if m.pinned is not None:
-      fits = [m.pinned.room_id] if _room_unblocked(ctx, m.pinned.room_id, s, e) else []
+      pinned_room = ctx.rooms_by_id[m.pinned.room_id]
+      fits_cap = not check_cap or pinned_room.capacity >= m.group_size
+      fits = [pinned_room.id] if fits_cap and _room_unblocked(ctx, pinned_room.id, s, e) else []
     else:
       fits = [r.id for r in cands if (not check_cap or r.capacity >= m.group_size) and _room_unblocked(ctx, r.id, s, e)]
     if not fits:
@@ -835,7 +886,7 @@ def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: li
             model.add_bool_or([xr[(i1, r.id)].Not(), xr[(i2, r.id)].Not()])
 
   solver = cp_model.CpSolver()
-  _configure_solver(solver, 5.0, small=True, probing=0)
+  _configure_solver(solver, min(5.0, rem), small=True, probing=0)
   status = solver.solve(model)
   _check_not_invalid(status, "assign_rooms_cpsat")
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):

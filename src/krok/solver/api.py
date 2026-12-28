@@ -27,6 +27,7 @@ MAX_LEC_RETRIES = 4
 MAX_REPAIR_ITERS = 4
 STAGE2_OPT_MAX_SECONDS = 15.0
 STAGE3_MAX_SECONDS = 8.0
+CORE_SOFT_RULES = ("okienka-studentow", "przejscia-miedzy-budynkami", "pozne-zajecia")
 
 
 def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: float, *, current_plan: Plan | None = None,
@@ -105,7 +106,7 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     if b_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
       return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
-    room_of = assign_rooms(ctx, sched, chosen_buildings)
+    room_of = assign_rooms(ctx, sched, chosen_buildings, remaining)
     if room_of is None:
       return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
@@ -114,8 +115,11 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     if not check.valid:
       raise RuntimeError(f"solver produced invalid plan: {check.violations[0].message}")
 
-    zero_soft = _has_zero_core_soft_cost(ctx, sched.objective, trans_obj)
-    if zero_soft and sched.status == cp_model.OPTIMAL and b_status == cp_model.OPTIMAL:
+    zero_soft = all(
+      m.value == 0 for m in check.metrics
+      if m.rule_id in CORE_SOFT_RULES and ctx.soft_weight(m.rule_id) > 0
+    )
+    if zero_soft:
       return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
     return SolveResult(status="feasible", plan=plan, solve_seconds=perf_counter() - started)
 
@@ -152,7 +156,7 @@ def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: 
       sched_ovr = solve_times(ctx, chosen_lec, min(rem * 0.4, 5.0), use_exact_overrides=True, optimize=False)
       if sched_ovr.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return chosen_lec, sched_ovr, True
-      bad = find_infeasible_lecturers(ctx, chosen_lec)
+      bad = find_infeasible_lecturers(ctx, chosen_lec, remaining)
       if bad:
         forbidden_loads.extend(bad)
         continue
@@ -163,12 +167,6 @@ def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: 
     return {}, None, True
   joint_sched, joint_lec = solve_joint_lecturer_time(ctx, min(rem * 0.7, 25.0), use_exact_overrides=True, optimize=False)
   return joint_lec, joint_sched, True
-
-
-def _has_zero_core_soft_cost(ctx: SolverContext, time_obj: float, trans_obj: float) -> bool:
-  time_zero = time_obj == 0 or (ctx.soft_weight("okienka-studentow") == 0 and ctx.soft_weight("pozne-zajecia") == 0)
-  trans_zero = trans_obj == 0 or ctx.soft_weight("przejscia-miedzy-budynkami") == 0
-  return time_zero and trans_zero
 
 
 def _new_plan_id(from_: dt.date) -> str:
@@ -208,9 +206,11 @@ def _meeting_ids(ds: Dataset) -> set[str]:
 
 def _kept(ds: Dataset, current_plan: Plan, movable: Collection[str]) -> dict[str, Assignment]:
   classes = {i: c for c in ds.classes for i in c.meeting_ids if i not in movable}
+  groups = {g.id: g for g in ds.groups}
   rooms = {r.id: r for r in ds.rooms}
   lecturers = {lec.id for lec in ds.lecturers}
   room_type_matters = any(r.id == "typ-sali" and r.enabled for r in ds.config.rules)
+  room_cap_matters = any(r.id == "pojemnosc-sali" and r.enabled for r in ds.config.rules)
   occurrences = Counter(a.id for a in current_plan.assignments)
 
   def is_current(a: Assignment) -> bool:
@@ -218,6 +218,7 @@ def _kept(ds: Dataset, current_plan: Plan, movable: Collection[str]) -> dict[str
     return (c is not None and occurrences[a.id] == 1 and a.room_id in rooms and a.lecturer_id in lecturers
             and c.lecturer_id in (None, a.lecturer_id)
             and (not room_type_matters or rooms[a.room_id].type == c.room_type)
+            and (not room_cap_matters or rooms[a.room_id].capacity >= groups[c.group_id].size)
             and (a.class_id, a.group_id, a.units, a.parity) == (c.id, c.group_id, c.units_per_meeting, c.parity))
 
   return {a.id: a for a in current_plan.assignments if is_current(a)}

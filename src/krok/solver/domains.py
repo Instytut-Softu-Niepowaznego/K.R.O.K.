@@ -146,12 +146,18 @@ def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, A
     lecturer_raw[lec.id] = {d: merge(iv) for d, iv in raw.items()}
 
   use_blocks = enabled("blokady-zasobow")
+  check_day_hours = enabled("godziny-dnia")
   room_cuts = {r.id: state.block_cuts.get(("rooms", r.id), []) if use_blocks else [] for r in ds.rooms}
+
+  def covers_full_day(cuts: list[Interval]) -> bool:
+    return any(s <= 0 and e >= 24 * 60 for s, e in merge(cuts))
 
   check_type = enabled("typ-sali")
   check_cap = enabled("pojemnosc-sali")
-  all_usable_rooms = [r for r in sorted(ds.rooms, key=lambda r: (r.capacity, r.id))
-                      if not use_blocks or state.room_availability[r.id]]
+  all_usable_rooms = [
+    r for r in sorted(ds.rooms, key=lambda r: (r.capacity, r.id))
+    if not use_blocks or (state.room_availability[r.id] if check_day_hours else not covers_full_day(room_cuts[r.id]))
+  ]
   rooms_by_bt: dict[tuple[str, str | None], list[Room]] = defaultdict(list)
   for r in all_usable_rooms:
     key_type = r.type if check_type else None
@@ -176,7 +182,6 @@ def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, A
   meetings: list[MeetingSpec] = []
   class_meetings: dict[str, list[int]] = defaultdict(list)
   lecturer_day_starts: dict[tuple[int, str, str], list[int]] = {}
-  check_day_hours = enabled("godziny-dnia")
   check_avail = enabled("dostepnosc-prowadzacego")
 
   for c in ds.classes:
