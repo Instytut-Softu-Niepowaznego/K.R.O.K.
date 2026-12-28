@@ -53,7 +53,9 @@ def test_long_illness_without_substitute_gives_reason_for_planner():
   only_lecturer = next(lec for lec in ds.lecturers if lec.competences == ["systemy-operacyjne"])
   hit = {a.id for a in plan.assignments if a.lecturer_id == only_lecturer.id}
   other_room = next(r.id for r in ds.rooms if r.type == "lab-it")
-  sick = with_block(with_block(ds, 28, lecturer_ids=[only_lecturer.id]), 30, room_ids=[other_room])
+  sick = with_block(ds, 14, lecturer_ids=[only_lecturer.id])
+  sick = with_block(sick, 15, FROM + dt.timedelta(days=14), lecturer_ids=[only_lecturer.id])
+  sick = with_block(sick, 30, room_ids=[other_room])
   failed = solve_plan(sick, FROM, TO, 60, current_plan=plan, movable_assignment_ids=hit)
   assert (failed.status, failed.plan) == ("infeasible", None)
   [reason] = failed.reasons
@@ -84,3 +86,23 @@ def test_long_illness_is_covered_by_substitutes_when_data_has_them():
     assert {i for i in before if before[i] != after[i]} == hit
     assert sick.id not in {a.lecturer_id for a in after.values()}
   assert without_substitute == {"jezyk-angielski"}
+
+
+def test_assignments_that_no_longer_match_data_are_planned_again():
+  ds = dataset("mini-zastepstwa")
+  plan = solve_plan(ds, FROM, TO, 60).plan
+  classes = {c.id: c for c in ds.classes}
+  competence = {c.id: s.competence for c in ds.classes for s in ds.subjects if s.id == c.subject_id}
+  moved, substitute = next((a, lec.id) for a in plan.assignments for lec in ds.lecturers
+                           if competence[a.class_id] in lec.competences and lec.id != a.lecturer_id)
+  retyped = next(a for a in plan.assignments if classes[a.class_id].room_type == "classroom" and a != moved)
+  updates = {moved.class_id: {"lecturer_id": substitute}, retyped.class_id: {"room_type": "lecture-hall"}}
+  changed = ds.model_copy(update={"classes": [c.model_copy(update=updates.get(c.id, {})) for c in ds.classes]})
+  repeated = next(a for a in plan.assignments if a.class_id not in updates)
+  current = plan.model_copy(update={"assignments": [*plan.assignments, repeated]})
+
+  result = solve_plan(changed, FROM, TO, 60, current_plan=current)
+  assert result.status == "feasible" and validate(result.plan, changed).valid
+  before, after = by_id(plan), by_id(result.plan)
+  different = {before[i].class_id for i in before if before[i] != after[i]}
+  assert set(updates) <= different <= {*updates, repeated.class_id}

@@ -1,7 +1,8 @@
 import datetime as dt
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection
+from functools import cache
 from time import perf_counter
 from uuid import uuid4
 
@@ -64,12 +65,16 @@ def _meeting_ids(ds: Dataset) -> set[str]:
 
 def _kept(ds: Dataset, current_plan: Plan, movable: Collection[str]) -> list[Assignment]:
   classes = {i: c for c in ds.classes for i in c.meeting_ids if i not in movable}
-  rooms = {r.id for r in ds.rooms}
+  rooms = {r.id: r for r in ds.rooms}
   lecturers = {lec.id for lec in ds.lecturers}
+  room_type_matters = any(r.id == "typ-sali" and r.enabled for r in ds.config.rules)
+  occurrences = Counter(a.id for a in current_plan.assignments)
 
   def is_current(a: Assignment) -> bool:
     c = classes.get(a.id)
-    return (c is not None and a.room_id in rooms and a.lecturer_id in lecturers
+    return (c is not None and occurrences[a.id] == 1 and a.room_id in rooms and a.lecturer_id in lecturers
+            and c.lecturer_id in (None, a.lecturer_id)
+            and (not room_type_matters or rooms[a.room_id].type == c.room_type)
             and (a.class_id, a.group_id, a.units, a.parity) == (c.id, c.group_id, c.units_per_meeting, c.parity))
 
   return [a for a in current_plan.assignments if is_current(a)]
@@ -97,17 +102,28 @@ def _errors(report: FeasibilityReport) -> list[Problem]:
 
 def _reasons(obstacles: list[Problem], ds: Dataset, from_: dt.date, to: dt.date) -> list[InfeasibilityReason]:
   blocks = [e for e in ds.calendar.exceptions if isinstance(e, ResourceBlock)]
-  without_blocks = _obstacles_without(ds, blocks)
-  without_block = [_obstacles_without(ds, [b]) for b in blocks]
+  everything = frozenset(range(len(blocks)))
+
+  @cache
+  def remaining(active: frozenset[int]) -> set[tuple[str, ...]]:
+    return _obstacles_without(ds, [blocks[i] for i in everything - active])
+
+  def causes_of(key: tuple[str, ...]) -> tuple[int, ...]:
+    active = everything
+    for i in everything:
+      if key in remaining(active - {i}):
+        active -= {i}
+    return tuple(sorted(active))
+
   reasons = []
   classes_by_causes: dict[tuple[int, ...], set[str]] = defaultdict(set)
   for p in obstacles:
     key = (p.code, *p.class_ids)
-    if key in without_blocks:
+    causes = causes_of(key)
+    if not causes:
       reasons.append(InfeasibilityReason(rule_id=p.rule_id, class_ids=p.class_ids, message=p.message))
     else:
-      causes = tuple(i for i, remaining in enumerate(without_block) if key not in remaining)
-      classes_by_causes[causes or tuple(range(len(blocks)))].update(p.class_ids)
+      classes_by_causes[causes].update(p.class_ids)
   subjects_by_class = {c.id: c.subject_id for c in ds.classes}
   for causes, class_ids in classes_by_causes.items():
     subject_ids = {subjects_by_class[i] for i in class_ids}
