@@ -1,7 +1,7 @@
 import datetime as dt
 
 from krok.generator import generate, load_preset
-from krok.model import Availability, BreakOverride, ResourceBlock, Scope, SolveResult
+from krok.model import Assignment, Availability, BreakOverride, Plan, ResourceBlock, RulesSnapshot, Scope, SolveResult
 from krok.solver import solve_plan
 from krok.validation import validate
 
@@ -183,6 +183,45 @@ def test_handles_break_overrides_tight_windows_disabled_room_collisions_and_grow
       r.enabled = False
   res_brk = solve_plan(ds_brk, FROM, TO, 10)
   assert res_brk.status in ("optimal", "feasible") and validate(res_brk.plan, ds_brk).valid
+
+  ds_brg = base.model_copy(deep=True)
+  lab_by_group = {c.group_id: c for c in ds_brg.classes if c.room_type == "lab-it"}
+  c1, c2, c3 = list(lab_by_group.values())[:3]
+  c1.units_per_week = c1.units_per_meeting = 2
+  c2.units_per_week = c2.units_per_meeting = 1
+  c3.units_per_week = c3.units_per_meeting = 1
+  for idx, (cls, win) in enumerate(((c1, ("08:00", "09:40")), (c2, ("08:45", "09:30")), (c3, ("09:35", "10:20")))):
+    cls.lecturer_id = ds_brg.lecturers[idx].id
+    ds_brg.lecturers[idx].competences = sorted({s.competence for s in ds_brg.subjects})
+    ds_brg.lecturers[idx].availability = [Availability(day="Pn", from_=win[0], to=win[1])]
+  for s in ds_brg.subjects:
+    s.lecturer_pools = None
+  ds_brg.classes = [c1, c2, c3]
+  ds_brg.rooms = [r for r in ds_brg.rooms if r.type == "lab-it"][:2]
+  ds_brg.config.time_grid.start_step_minutes = 5
+  ds_brg.config.time_grid.breaks.min_between_classes_minutes = 10
+  for r in ds_brg.config.rules:
+    if r.id == "kolizja-sal":
+      r.enabled = False
+  r0 = ds_brg.rooms[0].id
+  pinned_brg = Plan(
+    plan_id="pinned-bridge",
+    rules_snapshot=RulesSnapshot.from_config(ds_brg.config),
+    assignments=[
+      Assignment(id=f"{c1.id}#1", class_id=c1.id, group_id=c1.group_id, lecturer_id=c1.lecturer_id,
+                 room_id=r0, day="Pn", start="08:00", units=2, parity=c1.parity),
+      Assignment(id=f"{c2.id}#1", class_id=c2.id, group_id=c2.group_id, lecturer_id=c2.lecturer_id,
+                 room_id=r0, day="Pn", start="08:45", units=1, parity=c2.parity),
+      Assignment(id=f"{c3.id}#1", class_id=c3.id, group_id=c3.group_id, lecturer_id=c3.lecturer_id,
+                 room_id=r0, day="Pn", start="09:35", units=1, parity=c3.parity),
+    ],
+  )
+  assert validate(pinned_brg, ds_brg).valid
+  res_brg = solve_plan(ds_brg, FROM, TO, 10, current_plan=pinned_brg)
+  assert res_brg.status in ("optimal", "feasible") and validate(res_brg.plan, ds_brg).valid
+  res_brg_cp = solve_plan(ds_brg, FROM, TO, 10, current_plan=pinned_brg, movable_assignment_ids=[f"{c1.id}#1"])
+  assert res_brg_cp.status in ("optimal", "feasible") and validate(res_brg_cp.plan, ds_brg).valid
+  assert by_id(res_brg_cp.plan)[f"{c1.id}#1"].room_id == r0
 
   ds_grow = base.model_copy(deep=True)
   old_plan = solve_plan(ds_grow, FROM, TO, 30).plan

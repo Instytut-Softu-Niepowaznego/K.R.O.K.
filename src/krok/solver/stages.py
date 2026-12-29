@@ -774,6 +774,20 @@ def _conflicts_in_room(ctx: SolverContext, s1: int, e1: int, p1: str, s2: int, e
   return ctx.enabled("kolizja-sal")
 
 
+def _room_breaks_ok(ctx: SolverContext, entries: list[tuple[int, int, int, str]]) -> bool:
+  for w in ctx.weeks:
+    ms = sorted((e for e in entries if e[3] in ("every", w)), key=lambda x: (x[0], x[1], x[2]))
+    if len(ms) < 2:
+      continue
+    last_end = ms[0][1]
+    for s, e, _, _ in ms[1:]:
+      if s >= last_end and s - last_end < meeting_min_between(ctx, s):
+        return False
+      if e > last_end:
+        last_end = e
+  return True
+
+
 def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_buildings: dict[int, int],
                  remaining) -> dict[int, str] | None:
   check_type = ctx.enabled("typ-sali")
@@ -807,7 +821,7 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
           room_of[i] = chosen
       continue
 
-    used: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    used: dict[str, list[tuple[int, int, int, str]]] = defaultdict(list)
     pinned_idxs = [i for i in idxs if ctx.meetings[i].pinned is not None]
     free_idxs = [i for i in idxs if ctx.meetings[i].pinned is None]
     greedy_ok = True
@@ -818,27 +832,39 @@ def assign_rooms(ctx: SolverContext, schedule: ScheduleSolution, chosen_building
       pinned_room = ctx.rooms_by_id[m.pinned.room_id]
       rid = pinned_room.id
       s, e, par = schedule.start_of[i], schedule.end_of[i], m.cls.parity
-      if ((check_cap and pinned_room.capacity < m.group_size)
-          or not _room_unblocked(ctx, rid, s, e)
-          or any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, op in used[rid])):
+      if (check_cap and pinned_room.capacity < m.group_size) or not _room_unblocked(ctx, rid, s, e):
         return None
-      used[rid].append((s, e, par))
+      if check_sal and any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, _, op in used[rid]):
+        return None
+      used[rid].append((s, e, i, par))
       local_room[i] = rid
 
-    for i in sorted(free_idxs, key=lambda idx: (-ctx.meetings[idx].group_size, schedule.start_of[idx], idx)):
-      m = ctx.meetings[i]
-      s, e, par = schedule.start_of[i], schedule.end_of[i], m.cls.parity
-      chosen = next((
-        r.id for r in cands
-        if (not check_cap or r.capacity >= m.group_size)
-        and _room_unblocked(ctx, r.id, s, e)
-        and not any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, op in used[r.id])
-      ), None)
-      if chosen is None:
-        greedy_ok = False
-        break
-      used[chosen].append((s, e, par))
-      local_room[i] = chosen
+    if not check_sal and any(not _room_breaks_ok(ctx, entries) for entries in used.values()):
+      greedy_ok = False
+
+    if greedy_ok:
+      for i in sorted(free_idxs, key=lambda idx: (-ctx.meetings[idx].group_size, schedule.start_of[idx], idx)):
+        m = ctx.meetings[i]
+        s, e, par = schedule.start_of[i], schedule.end_of[i], m.cls.parity
+        if check_sal:
+          chosen = next((
+            r.id for r in cands
+            if (not check_cap or r.capacity >= m.group_size)
+            and _room_unblocked(ctx, r.id, s, e)
+            and not any(_conflicts_in_room(ctx, s, e, par, os_, oe, op) for os_, oe, _, op in used[r.id])
+          ), None)
+        else:
+          chosen = next((
+            r.id for r in cands
+            if (not check_cap or r.capacity >= m.group_size)
+            and _room_unblocked(ctx, r.id, s, e)
+            and _room_breaks_ok(ctx, [*used[r.id], (s, e, i, par)])
+          ), None)
+        if chosen is None:
+          greedy_ok = False
+          break
+        used[chosen].append((s, e, i, par))
+        local_room[i] = chosen
 
     if greedy_ok:
       room_of.update(local_room)
@@ -876,14 +902,38 @@ def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: li
       xr[(i, rid)] = b
     model.add_exactly_one(bs)
 
-  for a_i in range(len(idxs)):
-    for b_i in range(a_i + 1, len(idxs)):
-      i1, i2 = idxs[a_i], idxs[b_i]
-      if _conflicts_in_room(ctx, schedule.start_of[i1], schedule.end_of[i1], ctx.meetings[i1].cls.parity,
-                            schedule.start_of[i2], schedule.end_of[i2], ctx.meetings[i2].cls.parity):
+  if ctx.enabled("kolizja-sal"):
+    for a_i in range(len(idxs)):
+      for b_i in range(a_i + 1, len(idxs)):
+        i1, i2 = idxs[a_i], idxs[b_i]
+        if _conflicts_in_room(ctx, schedule.start_of[i1], schedule.end_of[i1], ctx.meetings[i1].cls.parity,
+                              schedule.start_of[i2], schedule.end_of[i2], ctx.meetings[i2].cls.parity):
+          for r in cands:
+            if (i1, r.id) in xr and (i2, r.id) in xr:
+              model.add_bool_or([xr[(i1, r.id)].Not(), xr[(i2, r.id)].Not()])
+  elif ctx.enabled("przerwa-miedzy-zajeciami"):
+    for w in ctx.weeks:
+      w_idxs = sorted(
+        (i for i in idxs if ctx.meetings[i].cls.parity in ("every", w)),
+        key=lambda i: (schedule.start_of[i], schedule.end_of[i], i),
+      )
+      for pos_y, y in enumerate(w_idxs):
+        sy = schedule.start_of[y]
+        need = meeting_min_between(ctx, sy)
+        if need <= 0:
+          continue
+        preceding = w_idxs[:pos_y]
+        violators = [x for x in preceding if sy - need < schedule.end_of[x] <= sy]
+        if not violators:
+          continue
+        bridgers = [z for z in preceding if schedule.end_of[z] > sy]
         for r in cands:
-          if (i1, r.id) in xr and (i2, r.id) in xr:
-            model.add_bool_or([xr[(i1, r.id)].Not(), xr[(i2, r.id)].Not()])
+          if (y, r.id) not in xr:
+            continue
+          bridge_vars = [xr[(z, r.id)] for z in bridgers if (z, r.id) in xr]
+          for x in violators:
+            if (x, r.id) in xr:
+              model.add_bool_or([xr[(x, r.id)].Not(), xr[(y, r.id)].Not(), *bridge_vars])
 
   solver = cp_model.CpSolver()
   _configure_solver(solver, min(5.0, rem), small=True, probing=0)
