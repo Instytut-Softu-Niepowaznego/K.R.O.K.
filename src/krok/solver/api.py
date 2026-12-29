@@ -9,6 +9,7 @@ from ortools.sat.python import cp_model
 from krok.model import Assignment, Dataset, Plan, RulesSnapshot, SolveResult, to_hhmm
 from krok.perception.feasibility import analyze
 from krok.validation import validate
+from krok.validation.core import _check_rules
 
 from .diagnose import errors_from_report, reasons_from_obstacles
 from .domains import SolverContext, build_solver_context
@@ -51,6 +52,7 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
 
   if not ds.classes:
     plan = Plan(plan_id=_new_plan_id(from_), rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=[])
+    _check_rules(plan, ds)
     return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
 
   stab_w = next((r.weight or 0.0 for r in ds.config.rules if r.id == "stabilnosc-planu" and r.enabled), 0.0)

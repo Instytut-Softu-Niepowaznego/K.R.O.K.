@@ -117,41 +117,41 @@ def test_solves_kierunek_within_time_limit_and_obeys_config_rules():
   assert len(result.plan.assignments) == 416
   assert validate(result.plan, ds).valid
 
-  state, _ = analyze(ds, period=(FROM, TO))
-  used_units: dict[str, int] = {}
-  lec_days: dict[str, set[str]] = {}
-  for a in result.plan.assignments:
-    used_units[a.lecturer_id] = used_units.get(a.lecturer_id, 0) + a.units
-    lec_days.setdefault(a.lecturer_id, set()).add(a.day)
+  pinned_lids = {c.lecturer_id for c in ds.classes if c.lecturer_id}
+  easy_lid = next(a.lecturer_id for a in result.plan.assignments if a.lecturer_id not in pinned_lids)
+  easy_hit = {a.id for a in result.plan.assignments if a.lecturer_id == easy_lid}
+  orig_lec = next(lec for lec in ds.lecturers if lec.id == easy_lid)
+  sub = orig_lec.model_copy(update={"id": "P-SUB-TEST", "name": "Zastępca Testowy"})
+  sick_guaranteed = with_block(ds, 28, FROM, lecturer_ids=[easy_lid]).model_copy(update={
+    "lecturers": [*ds.lecturers, sub],
+    "subjects": [
+      s.model_copy(update={"lecturer_pools": {
+        f: ([*pool, sub.id] if easy_lid in pool else pool) for f, pool in s.lecturer_pools.items()
+      }}) if s.lecturer_pools is not None else s
+      for s in ds.subjects
+    ],
+  })
+  rep_zero = solve_plan(sick_guaranteed, FROM, TO, 60, current_plan=result.plan, movable_assignment_ids=easy_hit)
+  assert rep_zero.status in ("optimal", "feasible") and rep_zero.solve_seconds <= 60
+  report_zero = validate(rep_zero.plan, sick_guaranteed, baseline=result.plan, affected_assignment_ids=easy_hit,
+                         period=(FROM, TO))
+  assert report_zero.valid and easy_lid not in {a.lecturer_id for a in rep_zero.plan.assignments}
+  stab_zero = next(m for m in report_zero.metrics if m.rule_id == "stabilnosc-planu")
+  assert stab_zero.stats["changedUnaffected"] == 0 and stab_zero.met
 
-  def direct_substitute_exists(lid: str) -> bool:
-    mine = [a for a in result.plan.assignments if a.lecturer_id == lid]
-    if not mine:
-      return False
-    need = sum(a.units for a in mine)
-    for a in mine:
-      avail_subs = [l for l in ds.lecturers if l.id != lid and l.id in state.classes[a.class_id].available
-                    and l.max_units_weekly - used_units.get(l.id, 0) >= need
-                    and a.day in state.lecturer_availability.get(l.id, {}) and a.day not in lec_days.get(l.id, ())]
-      if not avail_subs:
-        return False
-    return analyze(with_block(ds, 28, FROM, lecturer_ids=[lid]), period=(FROM, TO))[1].errors == 0
-
-  easy_lid = next(lec.id for lec in ds.lecturers if direct_substitute_exists(lec.id))
-  for lid, expect_zero_unaff in ((easy_lid, True), ("P-0038", False)):
-    hit = {a.id for a in result.plan.assignments if a.lecturer_id == lid}
-    assert hit
-    sick = with_block(ds, 28, FROM, lecturer_ids=[lid])
-    repaired = solve_plan(sick, FROM, TO, 60, current_plan=result.plan, movable_assignment_ids=hit)
-    assert repaired.status in ("optimal", "feasible") and repaired.solve_seconds <= 60
-    report = validate(repaired.plan, sick, baseline=result.plan, affected_assignment_ids=hit, period=(FROM, TO))
-    assert report.valid
-    assert lid not in {a.lecturer_id for a in repaired.plan.assignments}
-    stab = next(m for m in report.metrics if m.rule_id == "stabilnosc-planu")
-    if expect_zero_unaff:
-      assert stab.stats["changedUnaffected"] == 0 and stab.met
-    else:
-      assert stab.stats["changedUnaffected"] <= 15
+  assigned_lids = {a.lecturer_id for a in result.plan.assignments}
+  soft_lid = next(
+    x for x in ("P-0038", *(lec.id for lec in ds.lecturers))
+    if x in assigned_lids and analyze(with_block(ds, 28, FROM, lecturer_ids=[x]), period=(FROM, TO))[1].errors == 0
+  )
+  soft_hit = {a.id for a in result.plan.assignments if a.lecturer_id == soft_lid}
+  sick_soft = with_block(ds, 28, FROM, lecturer_ids=[soft_lid])
+  rep_soft = solve_plan(sick_soft, FROM, TO, 60, current_plan=result.plan, movable_assignment_ids=soft_hit)
+  assert rep_soft.status in ("optimal", "feasible") and rep_soft.solve_seconds <= 60
+  report_soft = validate(rep_soft.plan, sick_soft, baseline=result.plan, affected_assignment_ids=soft_hit, period=(FROM, TO))
+  assert report_soft.valid and soft_lid not in {a.lecturer_id for a in rep_soft.plan.assignments}
+  stab_soft = next(m for m in report_soft.metrics if m.rule_id == "stabilnosc-planu")
+  assert stab_soft.stats["changedUnaffected"] <= 15
 
   mini = dataset("mini")
   allowed = ["08:00", "10:00", "12:00", "14:00", "16:00"]

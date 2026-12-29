@@ -842,10 +842,16 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
     pref = m.preferred
     if (chosen_lecturers[m.cls.id] == pref.lecturer_id and schedule.day_of[m.index] == pref.day
         and schedule.start_of[m.index] == to_minutes(pref.start)):
-      pref_b = ctx.building_index[ctx.rooms_by_id[pref.room_id].building_id]
+      pref_room = ctx.rooms_by_id[pref.room_id]
+      pref_b = ctx.building_index[pref_room.building_id]
       if (m.index, pref_b) in use_b:
         model.add_hint(use_b[(m.index, pref_b)], 1)
-        if stab_w > 0:
+        pref_room_ok = (
+          (not check_type or pref_room.type == m.cls.room_type)
+          and (not check_cap or pref_room.capacity >= m.group_size)
+          and _room_unblocked(ctx, pref_room.id, schedule.start_of[m.index], schedule.end_of[m.index])
+        )
+        if stab_w > 0 and pref_room_ok:
           for w in ctx.weeks:
             if m.cls.parity in ("every", w):
               bldg_moves[w].append(1 - use_b[(m.index, pref_b)])
@@ -987,6 +993,7 @@ def assign_rooms(ctx: SolverContext, chosen_lecturers: dict[str, str], schedule:
       greedy_ok = False
 
     if greedy_ok:
+      missed_pref = False
       for i in sorted(free_idxs, key=lambda idx: (pref_room[idx] is None, -ctx.meetings[idx].group_size,
                                                   schedule.start_of[idx], idx)):
         m = ctx.meetings[i]
@@ -1007,22 +1014,28 @@ def assign_rooms(ctx: SolverContext, chosen_lecturers: dict[str, str], schedule:
             and _room_unblocked(ctx, r.id, s, e)
             and _room_breaks_ok(ctx, [*used[r.id], (s, e, i, par)])
           ), None)
-        if chosen is None or (stab_w > 0 and pr in cand_ids and chosen != pr
-                              and (not check_cap or ctx.rooms_by_id[pr].capacity >= m.group_size)
-                              and _room_unblocked(ctx, pr, s, e)):
+        if chosen is None:
           greedy_ok = False
           break
+        if (stab_w > 0 and pr in cand_ids and chosen != pr
+            and (not check_cap or ctx.rooms_by_id[pr].capacity >= m.group_size)
+            and _room_unblocked(ctx, pr, s, e)):
+          missed_pref = True
         used[chosen].append((s, e, i, par))
         local_room[i] = chosen
 
+      if greedy_ok and not missed_pref:
+        room_of.update(local_room)
+        continue
+
+    exact = _assign_rooms_cpsat(ctx, schedule, idxs, cands, pref_room, remaining)
+    if exact is not None:
+      room_of.update(exact)
+      continue
     if greedy_ok:
       room_of.update(local_room)
       continue
-
-    exact = _assign_rooms_cpsat(ctx, schedule, idxs, cands, pref_room, remaining)
-    if exact is None:
-      return None
-    room_of.update(exact)
+    return None
 
   return room_of
 

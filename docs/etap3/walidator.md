@@ -37,10 +37,9 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 | `komplet-godzin` | jedno naruszenie na każde brakujące albo nadmiarowe spotkanie |
 | `pojemnosc-sali` | zajęcia bez żadnej mieszczącej je sali liczy wśród sal dostępnych w semestrze, czyli bez zablokowanych na cały semestr, gdy `blokady-zasobow` jest włączona (tak samo jak `brak-sali` w percepcji) |
 | `przejscia-miedzy-budynkami` | `meanPerLeafGroupDay` dzieli sumę przejść studentów i prowadzących przez grupy-liście × dni zajęć, jak w kryteriach |
+| `stabilnosc-planu` | `total` to wszystkie przydziały zmienione względem `baseline` (po `id`), a `changedUnaffected` pomija przydziały z `affected_assignment_ids` (bez podania tej listy `changedUnaffected` = `total`) |
 
 Statystyki reguł miękkich: `total` każdej reguły, a poza tym `meanPerLeafGroup` i `maxPerLeafGroup` dla reguł liczonych po grupach-liściach (okienka, długie okienka, równomierność), `meanPerLeafGroupDay` i `daysOverMaxPerDay` dla przejść, `shareOfUnits` dla budynku macierzystego i `changedUnaffected` dla stabilności.
-
-| `stabilnosc-planu` | `total` to wszystkie przydziały zmienione względem `baseline` (po `id`), a `changedUnaffected` pomija przydziały z `affected_assignment_ids` (bez podania tej listy `changedUnaffected` = `total`) |
 
 ## Uproszczenia na Sprint 2
 
