@@ -23,6 +23,10 @@ class ScheduleSolution:
   best_bound: float
 
 
+def _is_small_model(ctx: SolverContext) -> bool:
+  return sum(1 for m in ctx.meetings if m.pinned is None) <= SMALL_MEETINGS
+
+
 def _configure_solver(solver: cp_model.CpSolver, time_limit: float, small: bool, probing: int = 0) -> None:
   solver.parameters.max_time_in_seconds = max(0.01, time_limit)
   solver.parameters.random_seed = 42
@@ -198,7 +202,7 @@ def assign_lecturers(ctx: SolverContext, time_limit: float,
   else:
     model.minimize(max_load)
   solver = cp_model.CpSolver()
-  _configure_solver(solver, time_limit, small=len(ctx.meetings) <= SMALL_MEETINGS, probing=0)
+  _configure_solver(solver, time_limit, small=_is_small_model(ctx), probing=0)
   status = solver.solve(model)
   _check_not_invalid(status, "assign_lecturers")
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -299,7 +303,7 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
           model.add_no_overlap([day_iv[(i, d)] for i in present])
         if check_max_u:
           model.add(sum(ctx.meetings[i].cls.units_per_meeting * on_day[(i, d)] for i in present) <= max_u)
-        if gap_w > 0 and len(present) > 1:
+        if gap_w > 0 and len(present) > 1 and any(ctx.meetings[i].pinned is None for i in present):
           has_any = model.new_bool_var(f"ha_{leaf.id}_{d}_{w}")
           model.add_max_equality(has_any, [on_day[(i, d)] for i in present])
           min_s = model.new_int_var(0, t_max, f"ms_{leaf.id}_{d}_{w}")
@@ -363,7 +367,7 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
     after_u = (to_minutes(late_rule.params["after"]) - base) // unit
     late_modes = set(late_rule.params["studyModes"])
     for m in ctx.meetings:
-      if m.study_mode not in late_modes:
+      if m.pinned is not None or m.study_mode not in late_modes:
         continue
       if after_u >= t_max:
         continue
@@ -525,11 +529,12 @@ def solve_times(ctx: SolverContext, chosen_lecturers: dict[str, str], time_limit
     end_vars.append(ev)
     dur_exprs.append(dur_expr)
     mb_exprs.append(mb_expr)
-    pref_start = to_minutes(m.preferred.start) if m.preferred is not None and m.pinned is None else None
+    ref = (m.preferred or m.previous) if m.pinned is None else None
+    ref_start = to_minutes(ref.start) if ref is not None else None
     if hint is not None and m.index in hint.start_of:
       model.add_hint(kv, (hint.start_of[m.index] - base) // unit)
-    elif pref_start is not None and pref_start in all_starts:
-      model.add_hint(kv, (pref_start - base) // unit)
+    elif ref_start is not None and ref_start in all_starts:
+      model.add_hint(kv, (ref_start - base) // unit)
 
     dbools = []
     for d, ss in day_starts.items():
@@ -538,8 +543,8 @@ def solve_times(ctx: SolverContext, chosen_lecturers: dict[str, str], time_limit
       dbools.append(b)
       if hint is not None and m.index in hint.day_of:
         model.add_hint(b, 1 if hint.day_of[m.index] == d else 0)
-      elif m.preferred is not None and m.pinned is None and m.preferred.day in day_starts:
-        model.add_hint(b, 1 if m.preferred.day == d else 0)
+      elif ref is not None and ref.day in day_starts:
+        model.add_hint(b, 1 if ref.day == d else 0)
       if len(day_starts) > 1 or len(ss) < len(all_starts):
         ivs = compress_to_intervals(ss, unit, base)
         model.add_linear_expression_in_domain(kv, cp_model.Domain.from_intervals(ivs)).only_enforce_if(b)
@@ -563,7 +568,7 @@ def solve_times(ctx: SolverContext, chosen_lecturers: dict[str, str], time_limit
                         optimize=optimize, chosen_lecturers=chosen_lecturers, stability_only=stability_only)
 
   solver = cp_model.CpSolver()
-  _configure_solver(solver, time_limit, small=len(ctx.meetings) <= SMALL_MEETINGS, probing=0)
+  _configure_solver(solver, time_limit, small=_is_small_model(ctx), probing=0)
   status = solver.solve(model)
   _check_not_invalid(status, "solve_times")
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -678,7 +683,7 @@ def solve_joint_lecturer_time(ctx: SolverContext, time_limit: float,
                         optimize=optimize, use_lec=use_lec, stability_only=stability_only)
 
   solver = cp_model.CpSolver()
-  _configure_solver(solver, time_limit, small=len(ctx.meetings) <= SMALL_MEETINGS, probing=0)
+  _configure_solver(solver, time_limit, small=_is_small_model(ctx), probing=0)
   status = solver.solve(model)
   _check_not_invalid(status, "solve_joint_lecturer_time")
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -802,7 +807,7 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
                 max_need = max(max_need, math.ceil(need / ctx.time_unit))
           if any_forbidden:
             tight_pairs.append((min(last, y), max(last, y), max_need))
-        if trans_w > 0:
+        if trans_w > 0 and (ctx.meetings[last].pinned is None or ctx.meetings[y].pinned is None):
           diff = model.new_bool_var(f"tr_{w}_{last}_{y}_{len(trans_by_week[w])}")
           model.add(bldg_vars[last] != bldg_vars[y]).only_enforce_if(diff)
           model.add(bldg_vars[last] == bldg_vars[y]).only_enforce_if(diff.Not())
@@ -885,7 +890,7 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
     model.minimize(sum(b_obj_parts))
 
   solver = cp_model.CpSolver()
-  _configure_solver(solver, time_limit, small=len(ctx.meetings) <= SMALL_MEETINGS, probing=0)
+  _configure_solver(solver, time_limit, small=_is_small_model(ctx), probing=0)
   status = solver.solve(model)
   _check_not_invalid(status, "assign_buildings")
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):

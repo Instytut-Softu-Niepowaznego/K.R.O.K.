@@ -46,6 +46,7 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
   kept = _kept(ds, current_plan, movable_assignment_ids) if current_plan else {}
+  prev_by_id = {a.id: a for a in current_plan.assignments} if current_plan else {}
 
   def remaining() -> float:
     return time_limit_seconds - (perf_counter() - started)
@@ -57,8 +58,9 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
 
   stab_w = next((r.weight or 0.0 for r in ds.config.rules if r.id == "stabilnosc-planu" and r.enabled), 0.0)
   if kept and stab_w > 0:
-    ctx_pinned = build_solver_context(ds, state, kept, hard_pin=True)
-    pin_limit = min(remaining() * 0.45, 5.0 if len(ctx_pinned.meetings) <= SMALL_MEETINGS else 20.0)
+    ctx_pinned = build_solver_context(ds, state, kept, hard_pin=True, previous=prev_by_id)
+    free_n = sum(1 for m in ctx_pinned.meetings if m.pinned is None)
+    pin_limit = min(remaining() * 0.45, 5.0 if free_n <= SMALL_MEETINGS else 20.0)
     pin_deadline = perf_counter() + pin_limit
     pinned_res = _solve_context(
       ctx_pinned, ds, from_, to, current_plan, movable_assignment_ids,
@@ -67,7 +69,7 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     if pinned_res.status in ("optimal", "feasible"):
       return pinned_res
 
-  ctx = build_solver_context(ds, state, kept, hard_pin=False)
+  ctx = build_solver_context(ds, state, kept, hard_pin=False, previous=prev_by_id)
   return _solve_context(
     ctx, ds, from_, to, current_plan, movable_assignment_ids,
     remaining, started, soft_replan=bool(kept and stab_w > 0), can_prove_infeasible=True,
@@ -80,7 +82,7 @@ def _solve_context(ctx: SolverContext, ds: Dataset, from_: dt.date, to: dt.date,
   if any(not ctx.eligible_lecturers[c.id] for c in ds.classes) or any(not m.eligible_buildings for m in ctx.meetings):
     return SolveResult(status="infeasible" if can_prove_infeasible else "unknown", solve_seconds=perf_counter() - started)
 
-  is_small = len(ctx.meetings) <= SMALL_MEETINGS
+  is_small = sum(1 for m in ctx.meetings if m.pinned is None) <= SMALL_MEETINGS
   chosen_lec, feas_sched, use_exact_overrides = _find_feasible_lecturers_and_times(
     ctx, remaining, is_small, stability_only=soft_replan,
   )
@@ -95,6 +97,7 @@ def _solve_context(ctx: SolverContext, ds: Dataset, from_: dt.date, to: dt.date,
   hint: ScheduleSolution | None = feas_sched
   has_time_soft = (ctx.soft_weight("okienka-studentow") > 0 or ctx.soft_weight("pozne-zajecia") > 0
                    or (soft_replan and ctx.soft_weight("stabilnosc-planu") > 0))
+  tried_feas_fallback = False
 
   for _ in range(MAX_REPAIR_ITERS):
     rem = remaining()
@@ -127,15 +130,20 @@ def _solve_context(ctx: SolverContext, ds: Dataset, from_: dt.date, to: dt.date,
     )
     if b_status == cp_model.INFEASIBLE:
       new_cuts = [p for p in tight_pairs if p not in travel_cuts]
-      if not new_cuts:
-        return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
-      travel_cuts.extend(new_cuts)
-      hint = None
-      continue
-    if b_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-      return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
-
-    room_of = assign_rooms(ctx, chosen_lec, sched, chosen_buildings, remaining)
+      if new_cuts:
+        travel_cuts.extend(new_cuts)
+        hint = None
+        continue
+    room_of = None
+    if b_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+      room_of = assign_rooms(ctx, chosen_lec, sched, chosen_buildings, remaining)
+    if room_of is None and sched is not feas_sched and not tried_feas_fallback and remaining() > 0.05:
+      tried_feas_fallback = True
+      b2, cb2, _, _ = assign_buildings(ctx, chosen_lec, feas_sched, min(remaining(), STAGE3_MAX_SECONDS))
+      if b2 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        room_of = assign_rooms(ctx, chosen_lec, feas_sched, cb2, remaining)
+        if room_of is not None:
+          sched = feas_sched
     if room_of is None:
       return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 

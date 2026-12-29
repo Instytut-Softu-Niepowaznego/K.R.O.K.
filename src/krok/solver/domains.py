@@ -22,6 +22,7 @@ class MeetingSpec:
   eligible_rooms: tuple[Room, ...]
   pinned: Assignment | None
   preferred: Assignment | None = None
+  previous: Assignment | None = None
 
 
 @dataclass
@@ -120,7 +121,8 @@ def compress_to_intervals(values: list[int], time_unit: int, base: int) -> list[
 
 
 def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, Assignment], *,
-                         hard_pin: bool = True) -> SolverContext:
+                         hard_pin: bool = True,
+                         previous: dict[str, Assignment] | None = None) -> SolverContext:
   _check_rules(Plan(plan_id="check", rules_snapshot=RulesSnapshot.from_config(ds.config)), ds)
   grid = ds.config.time_grid
   rules = {r.id: r for r in ds.config.rules}
@@ -203,9 +205,10 @@ def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, A
       idx = len(meetings)
       preferred = kept.get(mid)
       pinned = preferred if hard_pin else None
+      prev = previous.get(mid) if previous else preferred
       spec = MeetingSpec(
         index=idx, id=mid, cls=c, group_size=gsize, study_mode=info.study_mode, days=days, starts=starts,
-        eligible_buildings=elig_buildings, eligible_rooms=elig_rooms, pinned=pinned, preferred=preferred,
+        eligible_buildings=elig_buildings, eligible_rooms=elig_rooms, pinned=pinned, preferred=preferred, previous=prev,
       )
       meetings.append(spec)
       class_meetings[c.id].append(idx)
