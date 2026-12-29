@@ -97,23 +97,21 @@ def pozne_zajecia(ctx: Context, rule: Rule) -> dict[str, Stats]:
 
 
 def stabilnosc_planu(ctx: Context, rule: Rule) -> dict[str, Stats]:
-  """Zmienione przydziały względem planu bazowego (po `id`). Bez planu bazowego 0.
-
-  Sprint 2 nie zna zdarzenia, które wywołało przeplanowanie, więc każda zmiana liczy się jako
-  `changedUnaffected` (górne ograniczenie). Rozróżnienie według zdarzenia to Sprint 3.
-  """
   base = {}
   for a in ctx.baseline.assignments if ctx.baseline else []:
     base.setdefault(a.id, a)
   out = {}
   for w in ctx.weeks:
     changed = 0
+    unaffected = 0
     for m in ctx.meetings:
       old = base.get(m.a.id)
       if m.in_week(w) and old and (old.day, old.start, old.room_id, old.lecturer_id) != (m.a.day, m.a.start, m.a.room_id,
                                                                                          m.a.lecturer_id):
         changed += 1
-    out[w] = {"total": float(changed), "changedUnaffected": float(changed)}
+        if m.a.id not in ctx.affected_assignment_ids:
+          unaffected += 1
+    out[w] = {"total": float(changed), "changedUnaffected": float(unaffected)}
   return out
 
 

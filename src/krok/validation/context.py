@@ -4,7 +4,9 @@ Zasady (siatka czasu, przerwy, reguły, prędkość przejścia) zawsze pochodzą
 a nie z bieżącej konfiguracji, więc stary plan ocenia się zasadami, z którymi powstał.
 """
 
+import datetime as dt
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from krok.model import Assignment, Class, Dataset, Group, Lecturer, Plan, Room, Rule, Subject, TimeGrid, to_minutes
@@ -87,6 +89,7 @@ class Context:
   students: dict[str, dict[str, Days]] = field(default_factory=dict)  # tydzień → grupa-liść → dni
   lecturer_days: dict[str, dict[str, Days]] = field(default_factory=dict)  # tydzień → prowadzący → dni
   room_days: dict[str, dict[str, Days]] = field(default_factory=dict)  # tydzień → sala → dni
+  affected_assignment_ids: frozenset[str] = field(default_factory=frozenset)
 
   @property
   def grid(self) -> TimeGrid:
@@ -118,13 +121,14 @@ def _days(meetings) -> Days:
   return out
 
 
-def build_context(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> Context:
-  """Dane muszą być spójne (`reference_errors` pusty, np. po imporcie z #9). Plan może mieć wiszące odwołania."""
+def build_context(plan: Plan, ds: Dataset, baseline: Plan | None = None, *,
+                  affected_assignment_ids: Collection[str] = (),
+                  period: tuple[dt.date, dt.date] | None = None) -> Context:
   snap = plan.rules_snapshot
   config = ds.config.model_copy(update={"time_grid": snap.time_grid, "rules": snap.rules,
                                         "walking_speed_kmh": snap.walking_speed_kmh, "route_factor": snap.route_factor})
   ds = ds.model_copy(update={"config": config})
-  state = build_state(ds)
+  state = build_state(ds, period=period)
   grid = config.time_grid
 
   classes = {c.id: c for c in ds.classes}
@@ -146,7 +150,8 @@ def build_context(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> Cont
   weeks = ("A", "B") if any(a.parity != "every" for a in plan.assignments) else ("every",)
 
   ctx = Context(plan, ds, state, baseline, meetings, weeks, classes, groups, lecturers, rooms,
-                {s.id: s for s in ds.subjects}, {g.id: program_mode[g.program_id] for g in ds.groups}, related)
+                {s.id: s for s in ds.subjects}, {g.id: program_mode[g.program_id] for g in ds.groups}, related,
+                affected_assignment_ids=frozenset(affected_assignment_ids))
   for m in meetings:
     ctx.by_class.setdefault(m.a.class_id, []).append(m)
   for lec in ds.lecturers:

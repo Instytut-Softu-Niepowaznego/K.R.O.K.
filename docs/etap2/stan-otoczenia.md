@@ -11,7 +11,8 @@ Kod wyjścia: `0` = brak wykrytych przeszkód, `1` = planu nie da się ułożyć
 
 ```python
 from krok.perception import analyze
-state, report = analyze(dataset)   # EnvironmentState, FeasibilityReport
+state, report = analyze(dataset)                       # EnvironmentState, FeasibilityReport (cały semestr)
+state, report = analyze(dataset, period=(od, do))      # blokady aktywne w okresie [od, do]
 ```
 
 ## Stan otoczenia (`EnvironmentState`)
@@ -28,7 +29,7 @@ state, report = analyze(dataset)   # EnvironmentState, FeasibilityReport
 
 `state.export()` zapisuje to do `_environment.json`.
 
-Blokady (`resourceBlock`) na cały semestr działają jak brak dostępności, zgodnie z modelem domeny. Krótszych blokad tu na razie nie uwzględniamy. Te, które trwają co najmniej `longChangeMinDays` dni, uwzględnia samo `solve_plan` ([model domeny](../etap1/model-domeny.md#wynik-układania)), a percepcja zacznie w #56. Zasięg blokady:
+Blokady (`resourceBlock`) trwające co najmniej `longChangeMinDays` dni i nachodzące na okres `period` (domyślnie cały semestr) działają jak brak dostępności, zgodnie z modelem domeny. Krótsze blokady (np. jednodniowa nieobecność) są pomijane w `block_cuts`, ale zostają w `resource_blocks`. Zasięg blokady:
 - podane `roomIds`, `lecturerIds` lub `groupIds` (grupy razem z potomkami), zawężone do wydziałów z `facultyIds`, jeśli są podane;
 - same `facultyIds` obejmują sale, prowadzących i grupy tych wydziałów;
 - pusty `scope` obejmuje wszystkie dane.

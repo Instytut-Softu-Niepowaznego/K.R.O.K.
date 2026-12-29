@@ -1,5 +1,6 @@
 """Stan otoczenia: dane wejściowe przetworzone na to, czego potrzebuje planowanie (#10)."""
 
+import datetime as dt
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -106,11 +107,17 @@ class EnvironmentState:
     return [c for c in self.classes.values() if c.cls.group_id in groups and c.in_week(week)]
 
 
-def _is_full_semester(block: ResourceBlock, ds: Dataset) -> bool:
-  return block.from_ <= ds.calendar.semester_start and block.to >= ds.calendar.semester_end
+def _block_applies(block: ResourceBlock, ds: Dataset, period: tuple[dt.date, dt.date] | None) -> bool:
+  if period is None:
+    from_, to = ds.calendar.semester_start, ds.calendar.semester_end
+  else:
+    from_, to = period
+  return ds.config.is_long_change(block.from_, block.to) and block.from_ <= to and block.to >= from_
 
 
-def build_state(ds: Dataset) -> EnvironmentState:
+def build_state(ds: Dataset, period: tuple[dt.date, dt.date] | None = None) -> EnvironmentState:
+  if period is not None and period[0] > period[1]:
+    raise ValueError(f"okres planu: from {period[0]} po to {period[1]}")
   grid = ds.config.time_grid
   window = day_window(grid)
   groups = {g.id: g for g in ds.groups}
@@ -177,7 +184,7 @@ def build_state(ds: Dataset) -> EnvironmentState:
         for i in ids:
           by_resource[(key, i)].append(e)
   for e in ds.calendar.exceptions if apply_blocks else []:
-    if not isinstance(e, ResourceBlock) or not _is_full_semester(e, ds):
+    if not isinstance(e, ResourceBlock) or not _block_applies(e, ds, period):
       continue
     # Bez godzin blokada obejmuje cały dzień, nie tylko dayStart–dayEnd (walidator #36 sprawdza nią też spotkania
     # poza godzinami zajęć). Dostępność i tak jest przycięta do okna dnia, więc wynik percepcji się nie zmienia.

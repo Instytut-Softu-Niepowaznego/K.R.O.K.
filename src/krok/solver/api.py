@@ -6,11 +6,11 @@ from uuid import uuid4
 
 from ortools.sat.python import cp_model
 
-from krok.model import Assignment, Dataset, Plan, ResourceBlock, RulesSnapshot, SolveResult, to_hhmm
+from krok.model import Assignment, Dataset, Plan, RulesSnapshot, SolveResult, to_hhmm
 from krok.perception.feasibility import analyze
 from krok.validation import validate
 
-from .diagnose import errors_from_report, reasons_from_obstacles, with_exceptions
+from .diagnose import errors_from_report, reasons_from_obstacles
 from .domains import SolverContext, build_solver_context
 from .stages import (
   SMALL_MEETINGS,
@@ -34,8 +34,8 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
                movable_assignment_ids: Collection[str] = ()) -> SolveResult:
   started = perf_counter()
   _check_arguments(ds, from_, to, time_limit_seconds, current_plan, movable_assignment_ids)
-  ds = _with_long_blocks_as_full_semester(ds, from_, to)
-  state, report = analyze(ds)
+  period = (from_, to)
+  state, report = analyze(ds, period=period)
   obstacles = errors_from_report(report)
   if obstacles:
     reasons = reasons_from_obstacles(obstacles, ds, from_, to)
@@ -45,45 +45,72 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
   kept = _kept(ds, current_plan, movable_assignment_ids) if current_plan else {}
-  ctx = build_solver_context(ds, state, kept)
-
-  if not ctx.meetings:
-    plan = Plan(plan_id=_new_plan_id(from_), rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=[])
-    return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
-
-  if any(not ctx.eligible_lecturers[c.id] for c in ds.classes) or any(not m.eligible_buildings for m in ctx.meetings):
-    return SolveResult(status="unknown" if kept else "infeasible", solve_seconds=perf_counter() - started)
 
   def remaining() -> float:
     return time_limit_seconds - (perf_counter() - started)
 
+  if not ds.classes:
+    plan = Plan(plan_id=_new_plan_id(from_), rules_snapshot=RulesSnapshot.from_config(ds.config), assignments=[])
+    return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
+
+  stab_w = next((r.weight or 0.0 for r in ds.config.rules if r.id == "stabilnosc-planu" and r.enabled), 0.0)
+  if kept and stab_w > 0:
+    ctx_pinned = build_solver_context(ds, state, kept, hard_pin=True)
+    pin_limit = min(remaining() * 0.45, 5.0 if len(ctx_pinned.meetings) <= SMALL_MEETINGS else 20.0)
+    pin_deadline = perf_counter() + pin_limit
+    pinned_res = _solve_context(
+      ctx_pinned, ds, from_, to, current_plan, movable_assignment_ids,
+      lambda: min(remaining(), pin_deadline - perf_counter()), started, soft_replan=False, can_prove_infeasible=False,
+    )
+    if pinned_res.status in ("optimal", "feasible"):
+      return pinned_res
+
+  ctx = build_solver_context(ds, state, kept, hard_pin=False)
+  return _solve_context(
+    ctx, ds, from_, to, current_plan, movable_assignment_ids,
+    remaining, started, soft_replan=bool(kept and stab_w > 0), can_prove_infeasible=True,
+  )
+
+
+def _solve_context(ctx: SolverContext, ds: Dataset, from_: dt.date, to: dt.date, current_plan: Plan | None,
+                   movable_assignment_ids: Collection[str], remaining, started: float, *,
+                   soft_replan: bool, can_prove_infeasible: bool) -> SolveResult:
+  if any(not ctx.eligible_lecturers[c.id] for c in ds.classes) or any(not m.eligible_buildings for m in ctx.meetings):
+    return SolveResult(status="infeasible" if can_prove_infeasible else "unknown", solve_seconds=perf_counter() - started)
+
   is_small = len(ctx.meetings) <= SMALL_MEETINGS
-  chosen_lec, feas_sched, use_exact_overrides = _find_feasible_lecturers_and_times(ctx, remaining, is_small)
+  chosen_lec, feas_sched, use_exact_overrides = _find_feasible_lecturers_and_times(
+    ctx, remaining, is_small, stability_only=soft_replan,
+  )
   if feas_sched is None:
     return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
   if feas_sched.status == cp_model.INFEASIBLE:
-    return SolveResult(status="unknown" if kept else "infeasible", solve_seconds=perf_counter() - started)
+    return SolveResult(status="infeasible" if can_prove_infeasible else "unknown", solve_seconds=perf_counter() - started)
   if feas_sched.status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
     return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
   travel_cuts: list[tuple[int, int, int]] = []
   hint: ScheduleSolution | None = feas_sched
-  has_time_soft = ctx.soft_weight("okienka-studentow") > 0 or ctx.soft_weight("pozne-zajecia") > 0
+  has_time_soft = (ctx.soft_weight("okienka-studentow") > 0 or ctx.soft_weight("pozne-zajecia") > 0
+                   or (soft_replan and ctx.soft_weight("stabilnosc-planu") > 0))
 
   for _ in range(MAX_REPAIR_ITERS):
     rem = remaining()
     if rem <= 0.05:
       break
 
-    if has_time_soft and rem > 1.0:
+    if soft_replan and not is_small and not travel_cuts and feas_sched.status == cp_model.OPTIMAL:
+      sched = feas_sched
+    elif has_time_soft and rem > 1.0:
       opt_budget = min(rem * 0.75, 10.0 if is_small else STAGE2_OPT_MAX_SECONDS)
       sched = solve_times(ctx, chosen_lec, opt_budget, travel_cuts, use_exact_overrides=use_exact_overrides,
-                          optimize=True, hint=hint)
+                          optimize=True, hint=hint, stability_only=soft_replan and not is_small)
       if sched.status not in (cp_model.OPTIMAL, cp_model.FEASIBLE) and hint is not None and not travel_cuts:
         sched = hint
     elif travel_cuts:
       sched = solve_times(ctx, chosen_lec, min(rem * 0.75, 10.0), travel_cuts,
-                          use_exact_overrides=use_exact_overrides, optimize=False, hint=hint)
+                          use_exact_overrides=use_exact_overrides, optimize=False, hint=hint,
+                          stability_only=soft_replan)
     else:
       sched = feas_sched
 
@@ -106,18 +133,19 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
     if b_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
       return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
-    room_of = assign_rooms(ctx, sched, chosen_buildings, remaining)
+    room_of = assign_rooms(ctx, chosen_lec, sched, chosen_buildings, remaining)
     if room_of is None:
       return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
     plan = _build_plan(ctx, from_, chosen_lec, sched, room_of)
-    check = validate(plan, ds)
+    check = validate(plan, ds, baseline=current_plan, affected_assignment_ids=movable_assignment_ids, period=(from_, to))
     if not check.valid:
       raise RuntimeError(f"solver produced invalid plan: {check.violations[0].message}")
 
+    checked_soft = (*CORE_SOFT_RULES, "stabilnosc-planu") if current_plan is not None else CORE_SOFT_RULES
     zero_soft = all(
       m.value == 0 for m in check.metrics
-      if m.rule_id in CORE_SOFT_RULES and ctx.soft_weight(m.rule_id) > 0
+      if m.rule_id in checked_soft and ctx.soft_weight(m.rule_id) > 0
     )
     if zero_soft:
       return SolveResult(status="optimal", plan=plan, solve_seconds=perf_counter() - started, optimality_gap=0.0)
@@ -126,7 +154,7 @@ def solve_plan(ds: Dataset, from_: dt.date, to: dt.date, time_limit_seconds: flo
   return SolveResult(status="unknown", solve_seconds=perf_counter() - started)
 
 
-def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: bool):
+def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: bool, *, stability_only: bool = False):
   forbidden_loads: list[tuple[str, list[str]]] = []
   use_exact_overrides = False
 
@@ -145,15 +173,17 @@ def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: 
     rem = remaining()
     if rem <= 0.05:
       return {}, None, use_exact_overrides
-    feas_budget = min(rem * 0.4, 5.0)
-    sched = solve_times(ctx, chosen_lec, feas_budget, use_exact_overrides=False, optimize=False)
+    feas_budget = min(rem * 0.4, 8.0 if stability_only else 5.0)
+    sched = solve_times(ctx, chosen_lec, feas_budget, use_exact_overrides=False, optimize=False,
+                        stability_only=stability_only)
     if sched.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
       return chosen_lec, sched, False
     if sched.status == cp_model.INFEASIBLE:
       rem = remaining()
       if rem <= 0.05:
         return {}, None, use_exact_overrides
-      sched_ovr = solve_times(ctx, chosen_lec, min(rem * 0.4, 5.0), use_exact_overrides=True, optimize=False)
+      sched_ovr = solve_times(ctx, chosen_lec, min(rem * 0.4, 8.0 if stability_only else 5.0),
+                              use_exact_overrides=True, optimize=False, stability_only=stability_only)
       if sched_ovr.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return chosen_lec, sched_ovr, True
       bad = find_infeasible_lecturers(ctx, chosen_lec, remaining)
@@ -165,7 +195,9 @@ def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: 
   rem = remaining()
   if rem <= 0.05:
     return {}, None, True
-  joint_sched, joint_lec = solve_joint_lecturer_time(ctx, min(rem * 0.7, 25.0), use_exact_overrides=True, optimize=False)
+  joint_sched, joint_lec = solve_joint_lecturer_time(
+    ctx, min(rem * 0.7, 25.0), use_exact_overrides=True, optimize=False, stability_only=stability_only,
+  )
   return joint_lec, joint_sched, True
 
 
@@ -222,15 +254,3 @@ def _kept(ds: Dataset, current_plan: Plan, movable: Collection[str]) -> dict[str
             and (a.class_id, a.group_id, a.units, a.parity) == (c.id, c.group_id, c.units_per_meeting, c.parity))
 
   return {a.id: a for a in current_plan.assignments if is_current(a)}
-
-
-def _with_long_blocks_as_full_semester(ds: Dataset, from_: dt.date, to: dt.date) -> Dataset:
-  calendar = ds.calendar
-  whole_semester = {"from_": calendar.semester_start, "to": calendar.semester_end}
-  exceptions = []
-  for e in calendar.exceptions:
-    if not isinstance(e, ResourceBlock):
-      exceptions.append(e)
-    elif ds.config.is_long_change(e.from_, e.to) and e.from_ <= to and e.to >= from_:
-      exceptions.append(e.model_copy(update=whole_semester))
-  return with_exceptions(ds, exceptions)
