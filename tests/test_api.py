@@ -9,7 +9,7 @@ def test_page_gets_complete_week_for_every_group_lecturer_and_room():
   ds = generate(load_preset("mini")).dataset
   view = TestClient(create_app(ds)).get("/api/plan").json()
 
-  assert view["result"]["status"] == "feasible" and view["report"]["valid"]
+  assert view["result"]["status"] in ("optimal", "feasible") and view["report"]["valid"]
   assert {m["ruleId"] for m in view["report"]["metrics"]} <= view["ruleNames"].keys()
   meetings = view["meetings"]
   assert {m["id"] for m in meetings} == {i for c in ds.classes for i in c.meeting_ids}
