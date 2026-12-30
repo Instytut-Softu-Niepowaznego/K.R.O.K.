@@ -187,7 +187,7 @@ def _find_feasible_lecturers_and_times(ctx: SolverContext, remaining, is_small: 
   use_exact_overrides = False
   is_large = len(ctx.meetings) > 450
   lec_cap = 15.0 if is_large else 5.0
-  feas_cap = 30.0 if is_large else (8.0 if stability_only else 5.0)
+  feas_cap = 30.0 if is_large else (5.0 if is_small else 15.0)
 
   for _ in range(MAX_LEC_RETRIES):
     rem = remaining()

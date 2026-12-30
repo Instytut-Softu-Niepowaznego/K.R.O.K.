@@ -81,39 +81,62 @@ def reasons_from_obstacles(obstacles: list[Problem], ds: Dataset, from_: dt.date
 
 def diagnose_infeasibility(ds: Dataset, ctx: SolverContext, from_: dt.date, to: dt.date, time_limit: float, *,
                            stage: str) -> list[InfeasibilityReason]:
-  deadline = perf_counter() + max(0.5, min(3.5, time_limit))
+  budget = min(3.5, max(0.0, time_limit))
+  deadline = perf_counter() + budget
   period = (from_, to)
 
   if stage == "domains":
     bad_bldg = sorted({m.cls.id for m in ctx.meetings if not m.eligible_buildings})
     core_cids = bad_bldg or sorted({c.id for c in ds.classes if not ctx.eligible_lecturers[c.id]})
+  elif budget <= 0.05:
+    core_cids = sorted(c.id for c in ds.classes)
   elif stage == "lecturers":
-    core_cids = extract_lecturer_unsat_classes(ctx, max(0.2, min(1.5, deadline - perf_counter())))
+    rem = deadline - perf_counter()
+    core_cids = extract_lecturer_unsat_classes(ctx, min(1.5, rem)) if rem > 0.05 else []
   else:
-    core_cids = extract_joint_unsat_classes(ctx, max(0.2, min(1.5, deadline - perf_counter())))
+    rem = deadline - perf_counter()
+    core_cids = extract_joint_unsat_classes(ctx, min(1.5, rem)) if rem > 0.05 else []
 
   if not core_cids:
     core_cids = sorted(c.id for c in ds.classes)
+
+  if deadline - perf_counter() <= 0.05:
+    return [_unisolated_reason(ds, core_cids)]
 
   core_set = set(core_cids)
   core_ds = ds.model_copy(update={"classes": [c for c in ds.classes if c.id in core_set]})
   enabled_candidates = [r for r in CONFLICT_RULES if ctx.enabled(r)]
   active = set(enabled_candidates)
+  confirmed: list[str] = []
+  complete = True
 
   for rid in enabled_candidates:
-    if deadline - perf_counter() <= 0.1:
+    rem = deadline - perf_counter()
+    if rem <= 0.05:
+      complete = False
       break
     trial = active - {rid}
-    if _subset_infeasible(core_ds, trial, period, min(0.35, max(0.1, deadline - perf_counter()))):
+    probe = _subset_infeasible(core_ds, trial, period, min(0.35, rem))
+    if probe is True:
       active = trial
+    elif probe is False:
+      confirmed.append(rid)
+    else:
+      complete = False
 
-  mus_rules = [r for r in enabled_candidates if r in active]
-  if not mus_rules:
-    mus_rules = _fallback_rules(ctx, stage)
-  blocks = _active_long_blocks(ds, from_, to)
-  if "blokady-zasobow" in mus_rules and len(blocks) > 1:
-    blocks = _minimal_blocks(core_ds, set(mus_rules), blocks, period, max(0.2, deadline - perf_counter()))
-  return _format_reasons(ds, mus_rules, core_cids, from_, to, blocks)
+  if complete:
+    mus_rules = [r for r in enabled_candidates if r in active]
+    if not mus_rules:
+      return [_unisolated_reason(ds, core_cids)]
+    blocks = _active_long_blocks(ds, from_, to)
+    if "blokady-zasobow" in mus_rules and len(blocks) > 1 and deadline - perf_counter() > 0.05:
+      blocks = _minimal_blocks(core_ds, set(mus_rules), blocks, period, deadline - perf_counter())
+    return _format_reasons(ds, mus_rules, core_cids, from_, to, blocks)
+
+  if confirmed:
+    blocks = _active_long_blocks(ds, from_, to)
+    return _format_reasons(ds, confirmed, core_cids, from_, to, blocks, minimal=False)
+  return [_unisolated_reason(ds, core_cids)]
 
 
 def _minimal_blocks(core_ds: Dataset, active_rules: set[str], blocks: list[ResourceBlock],
@@ -121,16 +144,20 @@ def _minimal_blocks(core_ds: Dataset, active_rules: set[str], blocks: list[Resou
   end = perf_counter() + budget
   kept = list(blocks)
   for b in list(blocks):
-    if len(kept) <= 1 or end - perf_counter() <= 0.05:
+    rem = end - perf_counter()
+    if len(kept) <= 1 or rem <= 0.05:
       break
     trial_blocks = [x for x in kept if x != b]
     exceptions = [e for e in core_ds.calendar.exceptions if not isinstance(e, ResourceBlock) or e in trial_blocks]
-    if _subset_infeasible(with_exceptions(core_ds, exceptions), active_rules, period, min(0.25, max(0.05, end - perf_counter()))):
+    if _subset_infeasible(with_exceptions(core_ds, exceptions), active_rules, period, min(0.25, rem)) is True:
       kept = trial_blocks
   return kept
 
 
-def _subset_infeasible(ds: Dataset, active_rules: set[str], period: tuple[dt.date, dt.date], budget: float) -> bool:
+def _subset_infeasible(ds: Dataset, active_rules: set[str], period: tuple[dt.date, dt.date],
+                       budget: float) -> bool | None:
+  if budget <= 0.02:
+    return None
   rules = [r.model_copy(update={"enabled": r.id in active_rules}) if r.id in CONFLICT_RULES else r
            for r in ds.config.rules]
   sub = ds.model_copy(update={"config": ds.config.model_copy(update={"rules": rules})})
@@ -143,19 +170,23 @@ def _subset_infeasible(ds: Dataset, active_rules: set[str], period: tuple[dt.dat
   lec_status, _ = assign_lecturers(ctx, min(0.15, budget))
   if lec_status == cp_model.INFEASIBLE:
     return True
+  if lec_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    return None
   joint_sched, _ = solve_joint_lecturer_time(ctx, budget, use_exact_overrides=True, optimize=False)
-  return joint_sched.status == cp_model.INFEASIBLE
+  if joint_sched.status == cp_model.INFEASIBLE:
+    return True
+  if joint_sched.status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    return False
+  return None
 
 
-def _fallback_rules(ctx: SolverContext, stage: str) -> list[str]:
-  if stage == "domains":
-    return [r for r in ("typ-sali", "pojemnosc-sali", "dostepnosc-prowadzacego", "godziny-dnia", "blokady-zasobow")
-            if ctx.enabled(r)]
-  if stage == "lecturers":
-    return [r for r in ("limit-godzin-prowadzacego", "dostepnosc-prowadzacego", "kompetencja-prowadzacego")
-            if ctx.enabled(r)]
-  return [r for r in ("dostepnosc-prowadzacego", "kolizja-grup", "kolizja-prowadzacych", "max-jednostek-dziennie")
-          if ctx.enabled(r)]
+def _unisolated_reason(ds: Dataset, class_ids: list[str]) -> InfeasibilityReason:
+  subjects_by_class = {c.id: c.subject_id for c in ds.classes}
+  subject_ids = {subjects_by_class[cid] for cid in class_ids if cid in subjects_by_class}
+  subjects = ", ".join(s.name for s in ds.subjects if s.id in subject_ids)
+  msg = (f"Udowodniono brak planu dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}), "
+         "ale zabrakło czasu na wyznaczenie minimalnego zbioru sprzecznych reguł.")
+  return InfeasibilityReason(rule_id=None, class_ids=class_ids, message=msg)
 
 
 def _rule_name(rule_id: str) -> str:
@@ -164,7 +195,8 @@ def _rule_name(rule_id: str) -> str:
 
 
 def _format_reasons(ds: Dataset, mus_rules: list[str], class_ids: list[str],
-                    from_: dt.date, to: dt.date, blocks: list[ResourceBlock]) -> list[InfeasibilityReason]:
+                    from_: dt.date, to: dt.date, blocks: list[ResourceBlock], *,
+                    minimal: bool = True) -> list[InfeasibilityReason]:
   subjects_by_class = {c.id: c.subject_id for c in ds.classes}
   subject_ids = {subjects_by_class[cid] for cid in class_ids if cid in subjects_by_class}
   subjects = ", ".join(s.name for s in ds.subjects if s.id in subject_ids)
@@ -174,8 +206,11 @@ def _format_reasons(ds: Dataset, mus_rules: list[str], class_ids: list[str],
     if rid == "blokady-zasobow" and blocks:
       msg = (f"Od {from_} do {to} nie da się ułożyć zajęć: {subjects} (liczba zajęć: {len(class_ids)}). "
              f"Długa niedostępność: {_blocked_resources(blocks, ds)}.")
-    elif others:
+    elif minimal and others:
       msg = (f"Reguła „{_rule_name(rid)}” wyklucza się z: {', '.join(others)} "
+             f"dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}).")
+    elif not minimal:
+      msg = (f"Reguła „{_rule_name(rid)}” uczestniczy w konflikcie (niepełny zbiór z powodu limitu czasu) "
              f"dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}).")
     else:
       msg = f"Reguła „{_rule_name(rid)}” uniemożliwia ułożenie zajęć: {subjects} (liczba zajęć: {len(class_ids)})."

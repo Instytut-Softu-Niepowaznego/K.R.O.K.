@@ -294,75 +294,108 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
   long_gap_terms: dict[str, list] = defaultdict(list)
   even_terms: dict[str, list] = defaultdict(list)
 
+  multi_week = len(ctx.weeks) > 1
   for leaf in state.leaf_groups:
     ancs = set(state.ancestors[leaf.id])
     mode = next(p.study_mode for p in ds.programs if p.id == leaf.program_id)
-    days = grid.days_by_study_mode[mode] if ctx.enabled("godziny-dnia") else grid.days
+    mode_days = grid.days_by_study_mode[mode]
+    days = mode_days if ctx.enabled("godziny-dnia") else grid.days
     lm_all = [m.index for m in ctx.meetings if m.cls.group_id in ancs]
     for w in _entity_weeks(ctx, lm_all):
       lm = [i for i in lm_all if ctx.meetings[i].cls.parity in ("every", w)]
-      day_units_exprs = []
+      day_units_by_day: dict[str, object] = {}
       for d in days:
         present = [i for i in lm if (i, d) in on_day]
         if not present:
-          day_units_exprs.append(0)
+          day_units_by_day[d] = 0
           continue
         du_expr = sum(ctx.meetings[i].cls.units_per_meeting * on_day[(i, d)] for i in present)
-        day_units_exprs.append(du_expr)
+        day_units_by_day[d] = du_expr
         if check_group_col and len(present) > 1:
           model.add_no_overlap([day_iv[(i, d)] for i in present])
         if check_max_u:
           model.add(du_expr <= max_u)
-        if (gap_w > 0 or long_gap_w > 0) and len(present) > 1 and any(ctx.meetings[i].pinned is None for i in present):
-          has_any = model.new_bool_var(f"ha_{leaf.id}_{d}_{w}")
-          model.add_max_equality(has_any, [on_day[(i, d)] for i in present])
-          min_s = model.new_int_var(0, t_max, f"ms_{leaf.id}_{d}_{w}")
-          max_e = model.new_int_var(0, t_max, f"me_{leaf.id}_{d}_{w}")
-          for i in present:
-            model.add(min_s <= k_vars[i]).only_enforce_if(on_day[(i, d)])
-            model.add(max_e >= end_vars[i]).only_enforce_if(on_day[(i, d)])
-          dur_sum = sum(
-            ((meeting_end(grid, ctx.meetings[i].starts[0], ctx.meetings[i].cls.units_per_meeting)
-              - ctx.meetings[i].starts[0]) // unit) * on_day[(i, d)]
-            for i in present
-          )
-          mb_base = grid.breaks.min_between_classes_minutes // unit if ctx.enabled("przerwa-miedzy-zajeciami") else 0
-          sg = model.new_int_var(0, t_max, f"sg_{leaf.id}_{d}_{w}")
-          active = dur_sum + mb_base * sum(on_day[(i, d)] for i in present)
-          model.add(sg >= max_e - min_s - active + mb_base).only_enforce_if(has_any)
-          if gap_w > 0:
-            if w == "every" and len(ctx.weeks) > 1:
-              for wk in ctx.weeks:
-                gap_terms[wk].append(sg)
-            else:
-              gap_terms[w].append(sg)
-          if long_gap_w > 0:
-            if longest_u > 0:
-              lg_cnt = model.new_int_var(0, t_max // longest_u, f"lg_{leaf.id}_{d}_{w}")
-              slack = max(0, longest_u - mb_base - 1)
-              model.add(sg <= longest_u * lg_cnt + slack).only_enforce_if(has_any)
-            else:
-              lg_cnt = model.new_int_var(0, len(present) - 1, f"lg_{leaf.id}_{d}_{w}")
-              model.add(lg_cnt >= sum(on_day[(i, d)] for i in present) - 1).only_enforce_if(has_any)
-            if w == "every" and len(ctx.weeks) > 1:
-              for wk in ctx.weeks:
-                long_gap_terms[wk].append(lg_cnt)
-            else:
-              long_gap_terms[w].append(lg_cnt)
-      if even_w > 0 and len(days) > 1 and any(ctx.meetings[i].pinned is None for i in lm):
-        total_u = sum(ctx.meetings[i].cls.units_per_meeting for i in lm)
-        du_cap = min(max_u, total_u) if check_max_u else total_u
-        max_du = model.new_int_var(0, du_cap, f"mxd_{leaf.id}_{w}")
-        min_du = model.new_int_var(0, du_cap, f"mnd_{leaf.id}_{w}")
-        for du_expr in day_units_exprs:
-          model.add(max_du >= du_expr)
-          model.add(min_du <= du_expr)
-        spread = max_du - min_du
-        if w == "every" and len(ctx.weeks) > 1:
-          for wk in ctx.weeks:
-            even_terms[wk].append(spread)
-        else:
-          even_terms[w].append(spread)
+        if (gap_w > 0 or long_gap_w > 0) and len(present) > 1:
+          if any(ctx.meetings[i].pinned is None for i in present):
+            has_any = model.new_bool_var(f"ha_{leaf.id}_{d}_{w}")
+            model.add_max_equality(has_any, [on_day[(i, d)] for i in present])
+            min_s = model.new_int_var(0, t_max, f"ms_{leaf.id}_{d}_{w}")
+            max_e = model.new_int_var(0, t_max, f"me_{leaf.id}_{d}_{w}")
+            for i in present:
+              model.add(min_s <= k_vars[i]).only_enforce_if(on_day[(i, d)])
+              model.add(max_e >= end_vars[i]).only_enforce_if(on_day[(i, d)])
+            dur_sum = sum(
+              ((meeting_end(grid, ctx.meetings[i].starts[0], ctx.meetings[i].cls.units_per_meeting)
+                - ctx.meetings[i].starts[0]) // unit) * on_day[(i, d)]
+              for i in present
+            )
+            mb_base = grid.breaks.min_between_classes_minutes // unit if ctx.enabled("przerwa-miedzy-zajeciami") else 0
+            sg = model.new_int_var(0, t_max, f"sg_{leaf.id}_{d}_{w}")
+            active = dur_sum + mb_base * sum(on_day[(i, d)] for i in present)
+            model.add(sg >= max_e - min_s - active + mb_base).only_enforce_if(has_any)
+            if gap_w > 0:
+              if w == "every" and multi_week:
+                for wk in ctx.weeks:
+                  gap_terms[wk].append(sg)
+              else:
+                gap_terms[w].append(sg)
+            if long_gap_w > 0:
+              if longest_u > 0:
+                lg_cnt = model.new_int_var(0, t_max // longest_u, f"lg_{leaf.id}_{d}_{w}")
+                slack = max(0, longest_u - mb_base - 1)
+                model.add(sg <= longest_u * lg_cnt + slack).only_enforce_if(has_any)
+              else:
+                lg_cnt = model.new_int_var(0, len(present) - 1, f"lg_{leaf.id}_{d}_{w}")
+                model.add(lg_cnt >= sum(on_day[(i, d)] for i in present) - 1).only_enforce_if(has_any)
+              if w == "every" and multi_week:
+                for wk in ctx.weeks:
+                  long_gap_terms[wk].append(lg_cnt)
+              else:
+                long_gap_terms[w].append(lg_cnt)
+          elif multi_week:
+            pinned_ivs = sorted(
+              (to_minutes(ctx.meetings[i].pinned.start),
+               meeting_end(grid, to_minutes(ctx.meetings[i].pinned.start), ctx.meetings[i].cls.units_per_meeting))
+              for i in present if ctx.meetings[i].pinned.day == d
+            )
+            if len(pinned_ivs) > 1:
+              mb_base = grid.breaks.min_between_classes_minutes // unit if ctx.enabled("przerwa-miedzy-zajeciami") else 0
+              span_u = (max(e for _, e in pinned_ivs) - min(s for s, _ in pinned_ivs)) // unit
+              dur_u = sum((e - s) // unit for s, e in pinned_ivs)
+              sg_const = max(0, span_u - dur_u - mb_base * (len(pinned_ivs) - 1))
+              if gap_w > 0 and sg_const > 0:
+                for wk in (ctx.weeks if w == "every" else (w,)):
+                  gap_terms[wk].append(sg_const)
+              if long_gap_w > 0:
+                lg_const = (max(0, (sg_const + mb_base) // longest_u) if longest_u > 0 else len(pinned_ivs) - 1)
+                if lg_const > 0:
+                  for wk in (ctx.weeks if w == "every" else (w,)):
+                    long_gap_terms[wk].append(lg_const)
+      if even_w > 0 and len(mode_days) > 1:
+        if any(ctx.meetings[i].pinned is None for i in lm):
+          total_u = sum(ctx.meetings[i].cls.units_per_meeting for i in lm)
+          du_cap = min(max_u, total_u) if check_max_u else total_u
+          max_du = model.new_int_var(0, du_cap, f"mxd_{leaf.id}_{w}")
+          min_du = model.new_int_var(0, du_cap, f"mnd_{leaf.id}_{w}")
+          for d in mode_days:
+            du_expr = day_units_by_day.get(d, 0)
+            model.add(max_du >= du_expr)
+            model.add(min_du <= du_expr)
+          spread = max_du - min_du
+          if w == "every" and multi_week:
+            for wk in ctx.weeks:
+              even_terms[wk].append(spread)
+          else:
+            even_terms[w].append(spread)
+        elif multi_week:
+          per_day = [
+            sum(ctx.meetings[i].cls.units_per_meeting for i in lm if ctx.meetings[i].pinned.day == d)
+            for d in mode_days
+          ]
+          spread_const = max(per_day) - min(per_day)
+          if spread_const > 0:
+            for wk in (ctx.weeks if w == "every" else (w,)):
+              even_terms[wk].append(spread_const)
 
   if ctx.enabled("kolizja-sal"):
     check_type = ctx.enabled("typ-sali")
@@ -406,9 +439,19 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
     after_u = (to_minutes(late_rule.params["after"]) - base) // unit
     late_modes = set(late_rule.params["studyModes"])
     for m in ctx.meetings:
-      if m.pinned is not None or m.study_mode not in late_modes:
+      if m.study_mode not in late_modes:
         continue
       if after_u >= t_max:
+        continue
+      if m.pinned is not None:
+        if multi_week:
+          ps = to_minutes(m.pinned.start)
+          pe = meeting_end(grid, ps, m.cls.units_per_meeting)
+          late_const = max(0, (pe - base) // unit - max((ps - base) // unit, max(0, after_u)))
+          if late_const > 0:
+            for w in ctx.weeks:
+              if m.cls.parity in ("every", w):
+                late_terms[w].append(late_const)
         continue
       eff_s = model.new_int_var(max(0, after_u), t_max, f"ls_{m.index}")
       model.add_max_equality(eff_s, [k_vars[m.index], max(0, after_u)])
@@ -927,15 +970,25 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
   if home_w > 0:
     lec_home = {lec.id: ctx.building_index.get(lec.home_building_id) for lec in ctx.ds.lecturers}
     for m in ctx.meetings:
-      if m.pinned is not None:
-        continue
       hb = lec_home.get(chosen_lecturers[m.cls.id])
-      if hb is not None and (m.index, hb) in use_b:
+      if hb is None:
+        continue
+      if m.pinned is not None:
+        pinned_b = ctx.building_index[ctx.rooms_by_id[m.pinned.room_id].building_id]
+        if pinned_b != hb:
+          for w in ctx.weeks:
+            if m.cls.parity in ("every", w):
+              home_away[w].append(m.cls.units_per_meeting)
+      elif (m.index, hb) in use_b:
         if m.preferred is None:
           model.add_hint(use_b[(m.index, hb)], 1)
         for w in ctx.weeks:
           if m.cls.parity in ("every", w):
             home_away[w].append(m.cls.units_per_meeting * (1 - use_b[(m.index, hb)]))
+      else:
+        for w in ctx.weeks:
+          if m.cls.parity in ("every", w):
+            home_away[w].append(m.cls.units_per_meeting)
 
   b_scaled = _scaled_weights({
     "trans": trans_w if trans_by_week else 0.0,
