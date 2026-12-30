@@ -31,7 +31,7 @@ Gdy podano `current_plan` i reguła `stabilnosc-planu` ma dodatnią wagę:
 ## Statusy wyniku i limity czasu (#57)
 
 - `optimal` / `feasible` — poprawny plan spełniający wszystkie włączone reguły twarde (`plan` wypełniony, `reasons = []`).
-- `infeasible` — udowodniony brak planu (przez percepcję albo nieograniczony model CP-SAT), `plan = None`, niepusta lista `reasons` z `ruleId`, `classIds` i opisem konfliktu.
+- `infeasible` — udowodniony brak planu (przez percepcję albo nieograniczony model CP-SAT), `plan = None`, lista `reasons` z `ruleId`, `classIds` i opisem konfliktu (pusta tylko wtedy, gdy zabrakło czasu na wyizolowanie sprzecznych reguł).
 - `unknown` — zabrakło czasu (lub limit 0) bez dowodu sprzeczności, `plan = None`, `reasons = []`.
 
 ## Zmierzone czasy

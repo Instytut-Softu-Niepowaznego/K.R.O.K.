@@ -101,7 +101,7 @@ def diagnose_infeasibility(ds: Dataset, ctx: SolverContext, from_: dt.date, to: 
     core_cids = sorted(c.id for c in ds.classes)
 
   if deadline - perf_counter() <= 0.05:
-    return [_unisolated_reason(ds, core_cids)]
+    return []
 
   core_set = set(core_cids)
   core_ds = ds.model_copy(update={"classes": [c for c in ds.classes if c.id in core_set]})
@@ -127,31 +127,41 @@ def diagnose_infeasibility(ds: Dataset, ctx: SolverContext, from_: dt.date, to: 
   if complete:
     mus_rules = [r for r in enabled_candidates if r in active]
     if not mus_rules:
-      return [_unisolated_reason(ds, core_cids)]
+      return []
     blocks = _active_long_blocks(ds, from_, to)
-    if "blokady-zasobow" in mus_rules and len(blocks) > 1 and deadline - perf_counter() > 0.05:
-      blocks = _minimal_blocks(core_ds, set(mus_rules), blocks, period, deadline - perf_counter())
-    return _format_reasons(ds, mus_rules, core_cids, from_, to, blocks)
+    blocks_minimal = len(blocks) <= 1
+    if "blokady-zasobow" in mus_rules and len(blocks) > 1:
+      rem = deadline - perf_counter()
+      if rem > 0.05:
+        blocks, blocks_minimal = _minimal_blocks(core_ds, set(mus_rules), blocks, period, rem)
+    return _format_reasons(ds, mus_rules, core_cids, from_, to, blocks, minimal=True, blocks_minimal=blocks_minimal)
 
   if confirmed:
     blocks = _active_long_blocks(ds, from_, to)
-    return _format_reasons(ds, confirmed, core_cids, from_, to, blocks, minimal=False)
-  return [_unisolated_reason(ds, core_cids)]
+    return _format_reasons(ds, confirmed, core_cids, from_, to, blocks, minimal=False, blocks_minimal=len(blocks) <= 1)
+  return []
 
 
 def _minimal_blocks(core_ds: Dataset, active_rules: set[str], blocks: list[ResourceBlock],
-                    period: tuple[dt.date, dt.date], budget: float) -> list[ResourceBlock]:
+                    period: tuple[dt.date, dt.date], budget: float) -> tuple[list[ResourceBlock], bool]:
   end = perf_counter() + budget
   kept = list(blocks)
+  complete = True
   for b in list(blocks):
     rem = end - perf_counter()
-    if len(kept) <= 1 or rem <= 0.05:
+    if len(kept) <= 1:
+      break
+    if rem <= 0.05:
+      complete = False
       break
     trial_blocks = [x for x in kept if x != b]
     exceptions = [e for e in core_ds.calendar.exceptions if not isinstance(e, ResourceBlock) or e in trial_blocks]
-    if _subset_infeasible(with_exceptions(core_ds, exceptions), active_rules, period, min(0.25, rem)) is True:
+    probe = _subset_infeasible(with_exceptions(core_ds, exceptions), active_rules, period, min(0.25, rem))
+    if probe is True:
       kept = trial_blocks
-  return kept
+    elif probe is None:
+      complete = False
+  return kept, complete
 
 
 def _subset_infeasible(ds: Dataset, active_rules: set[str], period: tuple[dt.date, dt.date],
@@ -180,15 +190,6 @@ def _subset_infeasible(ds: Dataset, active_rules: set[str], period: tuple[dt.dat
   return None
 
 
-def _unisolated_reason(ds: Dataset, class_ids: list[str]) -> InfeasibilityReason:
-  subjects_by_class = {c.id: c.subject_id for c in ds.classes}
-  subject_ids = {subjects_by_class[cid] for cid in class_ids if cid in subjects_by_class}
-  subjects = ", ".join(s.name for s in ds.subjects if s.id in subject_ids)
-  msg = (f"Udowodniono brak planu dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}), "
-         "ale zabrakło czasu na wyznaczenie minimalnego zbioru sprzecznych reguł.")
-  return InfeasibilityReason(rule_id=None, class_ids=class_ids, message=msg)
-
-
 def _rule_name(rule_id: str) -> str:
   info = RULES.get(rule_id)
   return info.name if info is not None else rule_id
@@ -196,16 +197,20 @@ def _rule_name(rule_id: str) -> str:
 
 def _format_reasons(ds: Dataset, mus_rules: list[str], class_ids: list[str],
                     from_: dt.date, to: dt.date, blocks: list[ResourceBlock], *,
-                    minimal: bool = True) -> list[InfeasibilityReason]:
+                    minimal: bool = True, blocks_minimal: bool = True) -> list[InfeasibilityReason]:
   subjects_by_class = {c.id: c.subject_id for c in ds.classes}
   subject_ids = {subjects_by_class[cid] for cid in class_ids if cid in subjects_by_class}
   subjects = ", ".join(s.name for s in ds.subjects if s.id in subject_ids)
   reasons = []
   for rid in mus_rules:
     others = [_rule_name(o) for o in mus_rules if o != rid]
-    if rid == "blokady-zasobow" and blocks:
+    if rid == "blokady-zasobow" and blocks and minimal and blocks_minimal:
       msg = (f"Od {from_} do {to} nie da się ułożyć zajęć: {subjects} (liczba zajęć: {len(class_ids)}). "
              f"Długa niedostępność: {_blocked_resources(blocks, ds)}.")
+    elif rid == "blokady-zasobow" and blocks:
+      msg = (f"Reguła „{_rule_name(rid)}” uczestniczy w konflikcie (niepełny zbiór z powodu limitu czasu) "
+             f"dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}); "
+             f"aktywne długie blokady w okresie: {_blocked_resources(blocks, ds)}.")
     elif minimal and others:
       msg = (f"Reguła „{_rule_name(rid)}” wyklucza się z: {', '.join(others)} "
              f"dla zajęć: {subjects} (liczba zajęć: {len(class_ids)}).")
