@@ -286,7 +286,13 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
   check_max_u = ctx.enabled("max-jednostek-dziennie")
   max_u = ctx.rules["max-jednostek-dziennie"].params["maxUnits"] if check_max_u else 0
   gap_w = ctx.soft_weight("okienka-studentow") if optimize and not stability_only else 0.0
+  long_gap_w = ctx.soft_weight("najdluzsze-okienko") if optimize and not stability_only else 0.0
+  longest_u = (math.ceil(ctx.rules["najdluzsze-okienko"].params["maxGapMinutes"] / unit)
+               if long_gap_w > 0 else 0)
+  even_w = ctx.soft_weight("rownomierny-rozklad") if optimize and not stability_only else 0.0
   gap_terms: dict[str, list] = defaultdict(list)
+  long_gap_terms: dict[str, list] = defaultdict(list)
+  even_terms: dict[str, list] = defaultdict(list)
 
   for leaf in state.leaf_groups:
     ancs = set(state.ancestors[leaf.id])
@@ -295,15 +301,19 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
     lm_all = [m.index for m in ctx.meetings if m.cls.group_id in ancs]
     for w in _entity_weeks(ctx, lm_all):
       lm = [i for i in lm_all if ctx.meetings[i].cls.parity in ("every", w)]
+      day_units_exprs = []
       for d in days:
         present = [i for i in lm if (i, d) in on_day]
         if not present:
+          day_units_exprs.append(0)
           continue
+        du_expr = sum(ctx.meetings[i].cls.units_per_meeting * on_day[(i, d)] for i in present)
+        day_units_exprs.append(du_expr)
         if check_group_col and len(present) > 1:
           model.add_no_overlap([day_iv[(i, d)] for i in present])
         if check_max_u:
-          model.add(sum(ctx.meetings[i].cls.units_per_meeting * on_day[(i, d)] for i in present) <= max_u)
-        if gap_w > 0 and len(present) > 1 and any(ctx.meetings[i].pinned is None for i in present):
+          model.add(du_expr <= max_u)
+        if (gap_w > 0 or long_gap_w > 0) and len(present) > 1 and any(ctx.meetings[i].pinned is None for i in present):
           has_any = model.new_bool_var(f"ha_{leaf.id}_{d}_{w}")
           model.add_max_equality(has_any, [on_day[(i, d)] for i in present])
           min_s = model.new_int_var(0, t_max, f"ms_{leaf.id}_{d}_{w}")
@@ -311,19 +321,48 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
           for i in present:
             model.add(min_s <= k_vars[i]).only_enforce_if(on_day[(i, d)])
             model.add(max_e >= end_vars[i]).only_enforce_if(on_day[(i, d)])
-          sg = model.new_int_var(0, t_max, f"sg_{leaf.id}_{d}_{w}")
-          mb_base = grid.breaks.min_between_classes_minutes // unit if ctx.enabled("przerwa-miedzy-zajeciami") else 0
-          active = sum(
+          dur_sum = sum(
             ((meeting_end(grid, ctx.meetings[i].starts[0], ctx.meetings[i].cls.units_per_meeting)
-              - ctx.meetings[i].starts[0]) // unit + mb_base) * on_day[(i, d)]
+              - ctx.meetings[i].starts[0]) // unit) * on_day[(i, d)]
             for i in present
           )
+          mb_base = grid.breaks.min_between_classes_minutes // unit if ctx.enabled("przerwa-miedzy-zajeciami") else 0
+          sg = model.new_int_var(0, t_max, f"sg_{leaf.id}_{d}_{w}")
+          active = dur_sum + mb_base * sum(on_day[(i, d)] for i in present)
           model.add(sg >= max_e - min_s - active + mb_base).only_enforce_if(has_any)
-          if w == "every" and len(ctx.weeks) > 1:
-            for wk in ctx.weeks:
-              gap_terms[wk].append(sg)
-          else:
-            gap_terms[w].append(sg)
+          if gap_w > 0:
+            if w == "every" and len(ctx.weeks) > 1:
+              for wk in ctx.weeks:
+                gap_terms[wk].append(sg)
+            else:
+              gap_terms[w].append(sg)
+          if long_gap_w > 0:
+            if longest_u > 0:
+              lg_cnt = model.new_int_var(0, t_max // longest_u, f"lg_{leaf.id}_{d}_{w}")
+              slack = max(0, longest_u - mb_base - 1)
+              model.add(sg <= longest_u * lg_cnt + slack).only_enforce_if(has_any)
+            else:
+              lg_cnt = model.new_int_var(0, len(present) - 1, f"lg_{leaf.id}_{d}_{w}")
+              model.add(lg_cnt >= sum(on_day[(i, d)] for i in present) - 1).only_enforce_if(has_any)
+            if w == "every" and len(ctx.weeks) > 1:
+              for wk in ctx.weeks:
+                long_gap_terms[wk].append(lg_cnt)
+            else:
+              long_gap_terms[w].append(lg_cnt)
+      if even_w > 0 and len(days) > 1 and any(ctx.meetings[i].pinned is None for i in lm):
+        total_u = sum(ctx.meetings[i].cls.units_per_meeting for i in lm)
+        du_cap = min(max_u, total_u) if check_max_u else total_u
+        max_du = model.new_int_var(0, du_cap, f"mxd_{leaf.id}_{w}")
+        min_du = model.new_int_var(0, du_cap, f"mnd_{leaf.id}_{w}")
+        for du_expr in day_units_exprs:
+          model.add(max_du >= du_expr)
+          model.add(min_du <= du_expr)
+        spread = max_du - min_du
+        if w == "every" and len(ctx.weeks) > 1:
+          for wk in ctx.weeks:
+            even_terms[wk].append(spread)
+        else:
+          even_terms[w].append(spread)
 
   if ctx.enabled("kolizja-sal"):
     check_type = ctx.enabled("typ-sali")
@@ -420,6 +459,8 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
 
   scaled = _scaled_weights({
     "gap": gap_w if gap_terms else 0.0,
+    "long_gap": long_gap_w if long_gap_terms else 0.0,
+    "even": even_w if even_terms else 0.0,
     "late": late_w if late_terms else 0.0,
     "stab": stab_w if stab_terms else 0.0,
   })
@@ -434,6 +475,26 @@ def _add_time_constraints(model: cp_model.CpModel, ctx: SolverContext, k_vars: l
         if gap_terms[w]:
           model.add(mg >= sum(gap_terms[w]))
       obj_parts.append(wg * mg)
+  if "long_gap" in scaled:
+    wlg = scaled["long_gap"]
+    if len(ctx.weeks) == 1:
+      obj_parts.append(wlg * sum(long_gap_terms[ctx.weeks[0]]))
+    else:
+      mlg = model.new_int_var(0, 10**5, "max_long_gap_obj")
+      for w in ctx.weeks:
+        if long_gap_terms[w]:
+          model.add(mlg >= sum(long_gap_terms[w]))
+      obj_parts.append(wlg * mlg)
+  if "even" in scaled:
+    we = scaled["even"]
+    if len(ctx.weeks) == 1:
+      obj_parts.append(we * sum(even_terms[ctx.weeks[0]]))
+    else:
+      mev = model.new_int_var(0, 10**5, "max_even_obj")
+      for w in ctx.weeks:
+        if even_terms[w]:
+          model.add(mev >= sum(even_terms[w]))
+      obj_parts.append(we * mev)
   if "late" in scaled:
     wl = scaled["late"] * unit
     if len(ctx.weeks) == 1:
@@ -861,8 +922,24 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
             if m.cls.parity in ("every", w):
               bldg_moves[w].append(1 - use_b[(m.index, pref_b)])
 
+  home_w = ctx.soft_weight("budynek-macierzysty")
+  home_away: dict[str, list] = defaultdict(list)
+  if home_w > 0:
+    lec_home = {lec.id: ctx.building_index.get(lec.home_building_id) for lec in ctx.ds.lecturers}
+    for m in ctx.meetings:
+      if m.pinned is not None:
+        continue
+      hb = lec_home.get(chosen_lecturers[m.cls.id])
+      if hb is not None and (m.index, hb) in use_b:
+        if m.preferred is None:
+          model.add_hint(use_b[(m.index, hb)], 1)
+        for w in ctx.weeks:
+          if m.cls.parity in ("every", w):
+            home_away[w].append(m.cls.units_per_meeting * (1 - use_b[(m.index, hb)]))
+
   b_scaled = _scaled_weights({
     "trans": trans_w if trans_by_week else 0.0,
+    "home": home_w if home_away else 0.0,
     "stab": stab_w if bldg_moves else 0.0,
   })
   b_obj_parts = []
@@ -876,6 +953,16 @@ def assign_buildings(ctx: SolverContext, chosen_lecturers: dict[str, str], sched
         if trans_by_week[w]:
           model.add(mt >= sum(trans_by_week[w]))
       b_obj_parts.append(wt * mt)
+  if "home" in b_scaled:
+    wh = b_scaled["home"]
+    if len(ctx.weeks) == 1:
+      b_obj_parts.append(wh * sum(home_away[ctx.weeks[0]]))
+    else:
+      mh = model.new_int_var(0, sum(m.cls.units_per_meeting for m in ctx.meetings), "max_home_away")
+      for w in ctx.weeks:
+        if home_away[w]:
+          model.add(mh >= sum(home_away[w]))
+      b_obj_parts.append(wh * mh)
   if "stab" in b_scaled:
     ws = b_scaled["stab"]
     if len(ctx.weeks) == 1:
@@ -1114,3 +1201,163 @@ def _assign_rooms_cpsat(ctx: SolverContext, schedule: ScheduleSolution, idxs: li
   if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
     return None
   return {i: next(r.id for r in cands if (i, r.id) in xr and solver.value(xr[(i, r.id)])) for i in idxs}
+
+
+def extract_lecturer_unsat_classes(ctx: SolverContext, time_limit: float) -> list[str]:
+  ds = ctx.ds
+  state = ctx.state
+  grid = ds.config.time_grid
+  check_break = ctx.enabled("przerwa-miedzy-zajeciami")
+  min_mb = _min_possible_between(grid, check_break)
+  model = cp_model.CpModel()
+  use_lec: dict[tuple[str, str], cp_model.IntVar] = {}
+  assumptions: dict[int, str] = {}
+
+  for c in ds.classes:
+    cands = ctx.eligible_lecturers[c.id]
+    if not cands:
+      return [c.id]
+    act = model.new_bool_var(f"ac_{c.id}")
+    assumptions[act.index] = c.id
+    model.add_assumption(act)
+    lbools = [model.new_bool_var(f"ul_{c.id}_{lid}") for lid in cands]
+    for lid, b in zip(cands, lbools):
+      use_lec[(c.id, lid)] = b
+    model.add(sum(lbools) == act)
+
+  check_limit = ctx.enabled("limit-godzin-prowadzacego")
+  check_avail = ctx.enabled("dostepnosc-prowadzacego")
+  check_lec_col = ctx.enabled("kolizja-prowadzacych")
+  check_day_hours = ctx.enabled("godziny-dnia")
+  distinct_units = sorted({c.units_per_meeting for c in ds.classes})
+
+  for lec in ds.lecturers:
+    for w in ctx.weeks:
+      terms = [c.units_per_week * use_lec[(c.id, lec.id)] for c in ds.classes
+               if (c.id, lec.id) in use_lec and c.parity in ("every", w)]
+      if terms and check_limit:
+        model.add(sum(terms) <= lec.max_units_weekly)
+    if check_avail and check_lec_col and check_day_hours:
+      av_days = state.lecturer_availability[lec.id]
+      for mode, days in grid.days_by_study_mode.items():
+        windows = [(s, e) for d in days for s, e in av_days.get(d, [])]
+        if not windows:
+          continue
+        for u in distinct_units:
+          cap_u = sum(_max_meetings_in_window(grid, s, e, u, check_break) for s, e in windows)
+          for w in ctx.weeks:
+            terms_u = [c.meetings_per_week * use_lec[(c.id, lec.id)] for c in ds.classes
+                       if (c.id, lec.id) in use_lec and state.classes[c.id].study_mode == mode
+                       and c.units_per_meeting >= u and c.parity in ("every", w)]
+            if terms_u:
+              model.add(sum(terms_u) <= cap_u)
+        padded_cap = sum(e - s + min_mb for s, e in windows)
+        for w in ctx.weeks:
+          terms = [(state.classes[c.id].meeting_minutes + min_mb) * c.meetings_per_week * use_lec[(c.id, lec.id)]
+                   for c in ds.classes
+                   if (c.id, lec.id) in use_lec and state.classes[c.id].study_mode == mode and c.parity in ("every", w)]
+          if terms and padded_cap > 0:
+            model.add(sum(terms) <= padded_cap)
+
+  solver = cp_model.CpSolver()
+  _configure_solver(solver, time_limit, small=True, probing=0)
+  if solver.solve(model) != cp_model.INFEASIBLE:
+    return []
+  return sorted({assumptions[i] for i in solver.sufficient_assumptions_for_infeasibility() if i in assumptions})
+
+
+def extract_joint_unsat_classes(ctx: SolverContext, time_limit: float) -> list[str]:
+  ds = ctx.ds
+  grid = ds.config.time_grid
+  unit = ctx.time_unit
+  base = ctx.day_start
+  model = cp_model.CpModel()
+  k_vars, end_vars, dur_exprs, mb_exprs = [], [], [], []
+  es_vars, sz_vars = [], []
+  on_day: dict[tuple[int, str], cp_model.IntVar] = {}
+  day_iv: dict[tuple[int, str], cp_model.IntervalVar] = {}
+  cls_act: dict[str, cp_model.IntVar] = {}
+  assumptions: dict[int, str] = {}
+
+  for c in ds.classes:
+    act = model.new_bool_var(f"jc_{c.id}")
+    cls_act[c.id] = act
+    assumptions[act.index] = c.id
+    model.add_assumption(act)
+
+  for m in ctx.meetings:
+    all_starts = sorted({s for lid in ctx.eligible_lecturers[m.cls.id]
+                         for d in m.days for s in ctx.lecturer_day_starts.get((m.index, lid, d), ())})
+    if not all_starts:
+      return [m.cls.id]
+    kv, esv, iv_sz, ev, dur_expr, mb_expr = _build_start_vars(model, ctx, m.index, all_starts, True)
+    k_vars.append(kv)
+    es_vars.append(esv)
+    sz_vars.append(iv_sz)
+    end_vars.append(ev)
+    dur_exprs.append(dur_expr)
+    mb_exprs.append(mb_expr)
+    valid_days = [d for d in m.days
+                  if any((m.index, lid, d) in ctx.lecturer_day_starts for lid in ctx.eligible_lecturers[m.cls.id])]
+    if not valid_days:
+      return [m.cls.id]
+    dbools = []
+    for d in valid_days:
+      b = model.new_bool_var(f"jod_{m.index}_{d}")
+      on_day[(m.index, d)] = b
+      dbools.append(b)
+      day_iv[(m.index, d)] = model.new_optional_interval_var(esv, iv_sz, ev, b, f"jdiv_{m.index}_{d}")
+    model.add(sum(dbools) == cls_act[m.cls.id])
+
+  use_lec: dict[tuple[str, str], cp_model.IntVar] = {}
+  lec_day_ivs: dict[tuple[str, str], list[tuple[str, cp_model.IntervalVar]]] = defaultdict(list)
+  for c in ds.classes:
+    cands = ctx.eligible_lecturers[c.id]
+    if not cands:
+      return [c.id]
+    lbools = []
+    for lid in cands:
+      b = model.new_bool_var(f"jl_{c.id}_{lid}")
+      use_lec[(c.id, lid)] = b
+      lbools.append(b)
+      for idx in ctx.class_meetings[c.id]:
+        m = ctx.meetings[idx]
+        for d in m.days:
+          if (idx, d) not in on_day:
+            continue
+          ss = ctx.lecturer_day_starts.get((idx, lid, d))
+          if not ss:
+            model.add_bool_or([b.Not(), on_day[(idx, d)].Not()])
+          else:
+            ld = model.new_bool_var(f"jld_{idx}_{lid}_{d}")
+            model.add_bool_and([b, on_day[(idx, d)]]).only_enforce_if(ld)
+            model.add_bool_or([b.Not(), on_day[(idx, d)].Not(), ld])
+            ivs = compress_to_intervals(ss, unit, base)
+            model.add_linear_expression_in_domain(k_vars[idx], cp_model.Domain.from_intervals(ivs)).only_enforce_if(ld)
+            oiv = model.new_optional_interval_var(es_vars[idx], sz_vars[idx], end_vars[idx], ld, f"jliv_{idx}_{lid}_{d}")
+            lec_day_ivs[(lid, d)].append((c.parity, oiv))
+    model.add(sum(lbools) == cls_act[c.id])
+
+  if ctx.enabled("kolizja-prowadzacych"):
+    for items in lec_day_ivs.values():
+      ws = ctx.weeks if len(ctx.weeks) > 1 and any(p != "every" for p, _ in items) else (ctx.weeks[0],)
+      for w in ws:
+        ivs = [iv for p, iv in items if p in ("every", w)]
+        if len(ivs) > 1:
+          model.add_no_overlap(ivs)
+
+  if ctx.enabled("limit-godzin-prowadzacego"):
+    for lec in ds.lecturers:
+      for w in ctx.weeks:
+        terms = [c.units_per_week * use_lec[(c.id, lec.id)] for c in ds.classes
+                 if (c.id, lec.id) in use_lec and c.parity in ("every", w)]
+        if terms:
+          model.add(sum(terms) <= lec.max_units_weekly)
+
+  _add_time_constraints(model, ctx, k_vars, end_vars, dur_exprs, mb_exprs, on_day, day_iv, [], optimize=False)
+
+  solver = cp_model.CpSolver()
+  _configure_solver(solver, time_limit, small=True, probing=0)
+  if solver.solve(model) != cp_model.INFEASIBLE:
+    return []
+  return sorted({assumptions[i] for i in solver.sufficient_assumptions_for_infeasibility() if i in assumptions})

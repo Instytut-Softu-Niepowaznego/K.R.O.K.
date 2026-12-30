@@ -115,7 +115,13 @@ def test_solves_kierunek_within_time_limit_and_obeys_config_rules():
   assert result.status in ("optimal", "feasible")
   assert result.solve_seconds <= 120
   assert len(result.plan.assignments) == 416
-  assert validate(result.plan, ds).valid
+  k_report = validate(result.plan, ds)
+  assert k_report.valid
+  assert {"okienka-studentow", "najdluzsze-okienko", "przejscia-miedzy-budynkami",
+          "budynek-macierzysty", "rownomierny-rozklad", "pozne-zajecia"} <= {m.rule_id for m in k_report.metrics}
+
+  timed_out = solve_plan(ds, FROM, TO, 0.05)
+  assert (timed_out.status, timed_out.plan, timed_out.reasons) == ("unknown", None, [])
 
   pinned_lids = {c.lecturer_id for c in ds.classes if c.lecturer_id}
   easy_lid = next(a.lecturer_id for a in result.plan.assignments if a.lecturer_id not in pinned_lids)
@@ -330,3 +336,81 @@ def test_replan_shifts_unaffected_class_when_required_and_keeps_others():
       r.enabled = False
   res_no_stab = solve_plan(no_stab, FROM, TO, 30, current_plan=old_plan, movable_assignment_ids=hit)
   assert res_no_stab.status in ("optimal", "feasible") and validate(res_no_stab.plan, no_stab, period=(FROM, TO)).valid
+
+
+def test_remaining_soft_rules_and_contradictory_rules_diagnosis():
+  ds = dataset("mini")
+  base_res = solve_plan(ds, FROM, TO, 30)
+  assert base_res.status in ("optimal", "feasible")
+  base_rep = validate(base_res.plan, ds)
+  assert base_rep.valid
+  by_rule = {m.rule_id: m for m in base_rep.metrics}
+  assert by_rule["najdluzsze-okienko"].value == 0 and by_rule["najdluzsze-okienko"].met
+  assert by_rule["rownomierny-rozklad"].met
+
+  home_ds = ds.model_copy(deep=True)
+  for lec in home_ds.lecturers:
+    lec.home_building_id = "P3"
+  home_res = solve_plan(home_ds, FROM, TO, 30)
+  assert home_res.status in ("optimal", "feasible")
+  home_rep = validate(home_res.plan, home_ds)
+  assert home_rep.valid
+  home_metric = next(m for m in home_rep.metrics if m.rule_id == "budynek-macierzysty")
+  assert home_metric.value == 0 and home_metric.met
+
+  ds_daily = ds.model_copy(deep=True)
+  c1, c2 = ds_daily.classes[0], ds_daily.classes[1]
+  c1.units_per_week = c1.units_per_meeting = 2
+  c2.units_per_week = c2.units_per_meeting = 2
+  c2.group_id = c1.group_id
+  c1.lecturer_id = c2.lecturer_id = ds_daily.lecturers[0].id
+  for s in ds_daily.subjects:
+    s.lecturer_pools = None
+  ds_daily.lecturers[0].competences = sorted({s.competence for s in ds_daily.subjects})
+  ds_daily.lecturers[0].availability = [Availability(day="Pn", from_="08:00", to="16:00")]
+  ds_daily.classes = [c1, c2]
+  for r in ds_daily.config.rules:
+    if r.id == "max-jednostek-dziennie":
+      r.params["maxUnits"] = 2
+  assert analyze(ds_daily, period=(FROM, TO))[1].errors == 0
+  r_daily = solve_plan(ds_daily, FROM, TO, 10)
+  assert (r_daily.status, r_daily.plan) == ("infeasible", None)
+  assert {"max-jednostek-dziennie", "dostepnosc-prowadzacego"} <= {r.rule_id for r in r_daily.reasons}
+  assert all(set(r.class_ids) == {c1.id, c2.id} for r in r_daily.reasons)
+
+  ds_slot = ds.model_copy(deep=True)
+  c1, c2 = ds_slot.classes[0], ds_slot.classes[1]
+  c1.units_per_week = c1.units_per_meeting = 1
+  c2.units_per_week = c2.units_per_meeting = 1
+  c2.group_id = c1.group_id
+  c1.lecturer_id, c2.lecturer_id = ds_slot.lecturers[0].id, ds_slot.lecturers[1].id
+  for s in ds_slot.subjects:
+    s.lecturer_pools = None
+  for lec in ds_slot.lecturers[:2]:
+    lec.competences = sorted({s.competence for s in ds_slot.subjects})
+    lec.availability = [Availability(day="Pn", from_="08:00", to="16:00")]
+  ds_slot.classes = [c1, c2]
+  ds_slot.config.time_grid.allowed_start_times = ["08:00"]
+  ds_slot.config.time_grid.days_by_study_mode["full-time"] = ["Pn"]
+  assert analyze(ds_slot, period=(FROM, TO))[1].errors == 0
+  r_slot = solve_plan(ds_slot, FROM, TO, 10)
+  assert (r_slot.status, r_slot.plan) == ("infeasible", None)
+  assert {r.rule_id for r in r_slot.reasons} == {"godziny-dnia", "kolizja-grup"}
+  assert all(set(r.class_ids) == {c1.id, c2.id} for r in r_slot.reasons)
+
+  ds_brk = ds.model_copy(deep=True)
+  c1, c2 = ds_brk.classes[0], ds_brk.classes[1]
+  c1.units_per_week = c1.units_per_meeting = 1
+  c2.units_per_week = c2.units_per_meeting = 1
+  c1.lecturer_id = c2.lecturer_id = ds_brk.lecturers[0].id
+  for s in ds_brk.subjects:
+    s.lecturer_pools = None
+  ds_brk.lecturers[0].competences = sorted({s.competence for s in ds_brk.subjects})
+  ds_brk.lecturers[0].availability = [Availability(day="Pn", from_="08:00", to="09:35")]
+  ds_brk.classes = [c1, c2]
+  ds_brk.config.time_grid.breaks.min_between_classes_minutes = 10
+  assert analyze(ds_brk, period=(FROM, TO))[1].errors == 0
+  r_brk = solve_plan(ds_brk, FROM, TO, 10)
+  assert (r_brk.status, r_brk.plan) == ("infeasible", None)
+  assert {"przerwa-miedzy-zajeciami", "dostepnosc-prowadzacego"} <= {r.rule_id for r in r_brk.reasons}
+  assert all(set(r.class_ids) == {c1.id, c2.id} for r in r_brk.reasons)
