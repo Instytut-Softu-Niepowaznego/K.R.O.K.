@@ -6,7 +6,7 @@ Walidator ocenia gotowy plan regułami z `config.json` i daje raport z [kryteri�
 from krok.validation import validate, soft_metrics
 report = validate(plan, dataset)                  # PlanReport
 vector = soft_metrics(plan, dataset)              # {"okienka-studentow": 1840.0, ...}
-report = validate(new_plan, dataset, baseline=old_plan)   # stabilnosc-planu względem planu bazowego
+report = validate(new_plan, dataset, baseline=old_plan, affected_assignment_ids=hit, period=(od, do))
 ```
 
 - **Zasady pochodzą z `plan.rulesSnapshot`**, a nie z bieżącej konfiguracji. Plan zapisany przy innych przerwach albo wagach ocenia się zasadami, z którymi powstał. Nową konfigurację stosuje się, układając plan od nowa.
@@ -30,19 +30,19 @@ Wszystkie 15 reguł twardych i 7 miękkich z kryteriów działa zgodnie z ich ta
 |---|---|
 | kolizje, `przerwa-miedzy-zajeciami`, `czas-przejscia` | jedna para spotkań to jedno naruszenie, także gdy dotyczy kilku grup-liści albo obu tygodni |
 | `przerwa-miedzy-zajeciami`, `czas-przejscia`, okienka, przejścia | kolejne zajęcia liczy się od najpóźniejszego końca wcześniejszych spotkań tego dnia, więc spotkanie zagnieżdżone w dłuższym nie ukrywa krótkiej przerwy, nie wydłuża okienka i nie tworzy przejścia, także przy wyłączonych regułach kolizji |
-| `blokady-zasobow` | spotkanie nachodzi na przedział blokady na cały semestr (`EnvironmentState.block_cuts` z #10) sali, prowadzącego albo grupy, której studenci w nim uczestniczą: samej grupy, jej przodków i podgrup, więc wykład rocznika łamie blokadę laboratorium. Blokada bez godzin obejmuje cały dzień (także poza `dayStart`–`dayEnd`), a blokada z `fromTime`–`toTime` tylko te godziny. Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego` |
+| `blokady-zasobow` | spotkanie nachodzi na przedział blokady (`EnvironmentState.block_cuts` z #10, trwającej co najmniej `longChangeMinDays` dni i nachodzącej na `period`, domyślnie cały semestr) sali, prowadzącego albo grupy, której studenci w nim uczestniczą: samej grupy, jej przodków i podgrup, więc wykład rocznika łamie blokadę laboratorium. Blokada bez godzin obejmuje cały dzień (także poza `dayStart`–`dayEnd`), a blokada z `fromTime`–`toTime` tylko te godziny. Reguła nie zależy od `godziny-dnia` ani `dostepnosc-prowadzacego` |
 | `godziny-dnia` | przy wiszącym `groupId` dzień sprawdza się trybem grupy zajęć, a gdy i ich nie ma, względem `timeGrid.days` |
 | `limit-godzin-prowadzacego` | jedno naruszenie na prowadzącego, także gdy przekracza limit w obu tygodniach |
 | `max-jednostek-dziennie` | jedno naruszenie na grupę-liść i dzień |
 | `komplet-godzin` | jedno naruszenie na każde brakujące albo nadmiarowe spotkanie |
 | `pojemnosc-sali` | zajęcia bez żadnej mieszczącej je sali liczy wśród sal dostępnych w semestrze, czyli bez zablokowanych na cały semestr, gdy `blokady-zasobow` jest włączona (tak samo jak `brak-sali` w percepcji) |
 | `przejscia-miedzy-budynkami` | `meanPerLeafGroupDay` dzieli sumę przejść studentów i prowadzących przez grupy-liście × dni zajęć, jak w kryteriach |
+| `stabilnosc-planu` | `total` to wszystkie przydziały zmienione względem `baseline` (po `id`), a `changedUnaffected` pomija przydziały z `affected_assignment_ids` (bez podania tej listy `changedUnaffected` = `total`) |
 
 Statystyki reguł miękkich: `total` każdej reguły, a poza tym `meanPerLeafGroup` i `maxPerLeafGroup` dla reguł liczonych po grupach-liściach (okienka, długie okienka, równomierność), `meanPerLeafGroupDay` i `daysOverMaxPerDay` dla przejść, `shareOfUnits` dla budynku macierzystego i `changedUnaffected` dla stabilności.
 
 ## Uproszczenia na Sprint 2
 
-- `stabilnosc-planu` to liczba przydziałów, którym względem planu bazowego (po `id`) zmienił się dzień, start, sala lub prowadzący. Walidator nie zna jeszcze zdarzenia, które wywołało przeplanowanie, więc `changedUnaffected` = `total` (każda zmiana liczy się jako niezwiązana ze zdarzeniem). Rozróżnienie według zdarzenia to Sprint 3.
 - `performance` wypełnia tylko `validateSeconds`. Pozostałe pola uzupełnia solver (#17).
 - `breaks.overrides` obowiązuje według godziny startu spotkania: przerwa w środku według startu spotkania, a minimalna przerwa przed spotkaniem według jego startu.
 

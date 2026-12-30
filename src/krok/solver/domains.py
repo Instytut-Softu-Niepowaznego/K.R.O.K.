@@ -21,6 +21,8 @@ class MeetingSpec:
   eligible_buildings: tuple[int, ...]
   eligible_rooms: tuple[Room, ...]
   pinned: Assignment | None
+  preferred: Assignment | None = None
+  previous: Assignment | None = None
 
 
 @dataclass
@@ -89,6 +91,8 @@ def _compute_time_unit(ds: Dataset, meetings: list[MeetingSpec], lec_day_starts:
   for m in meetings:
     if m.pinned is not None:
       values.append(to_minutes(m.pinned.start))
+    if m.preferred is not None:
+      values.append(to_minutes(m.preferred.start))
   for starts in lec_day_starts.values():
     if starts:
       values.append(starts[0])
@@ -116,7 +120,9 @@ def compress_to_intervals(values: list[int], time_unit: int, base: int) -> list[
   return out
 
 
-def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, Assignment]) -> SolverContext:
+def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, Assignment], *,
+                         hard_pin: bool = True,
+                         previous: dict[str, Assignment] | None = None) -> SolverContext:
   _check_rules(Plan(plan_id="check", rules_snapshot=RulesSnapshot.from_config(ds.config)), ds)
   grid = ds.config.time_grid
   rules = {r.id: r for r in ds.config.rules}
@@ -165,7 +171,7 @@ def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, A
 
   eligible_lecturers: dict[str, list[str]] = {}
   for c in ds.classes:
-    pinned_lecs = {kept[mid].lecturer_id for mid in c.meeting_ids if mid in kept}
+    pinned_lecs = {kept[mid].lecturer_id for mid in c.meeting_ids if mid in kept} if hard_pin else set()
     if len(pinned_lecs) == 1:
       cands = list(pinned_lecs)
     elif enabled("spojnosc-planu") and c.lecturer_id:
@@ -197,10 +203,12 @@ def build_solver_context(ds: Dataset, state: EnvironmentState, kept: dict[str, A
 
     for mid in c.meeting_ids:
       idx = len(meetings)
-      pinned = kept.get(mid)
+      preferred = kept.get(mid)
+      pinned = preferred if hard_pin else None
+      prev = previous.get(mid) if previous else preferred
       spec = MeetingSpec(
         index=idx, id=mid, cls=c, group_size=gsize, study_mode=info.study_mode, days=days, starts=starts,
-        eligible_buildings=elig_buildings, eligible_rooms=elig_rooms, pinned=pinned,
+        eligible_buildings=elig_buildings, eligible_rooms=elig_rooms, pinned=pinned, preferred=preferred, previous=prev,
       )
       meetings.append(spec)
       class_meetings[c.id].append(idx)

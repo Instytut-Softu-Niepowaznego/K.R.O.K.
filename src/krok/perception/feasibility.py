@@ -5,6 +5,7 @@ Każde sprawdzenie to warunek konieczny. Problem `error` oznacza, że żaden pla
 rozstrzyga to dopiero solver (#17). Problem `warning` to ryzyko albo nietypowe dane, ale nie przeszkoda.
 """
 
+import datetime as dt
 import time
 from collections import defaultdict
 from typing import Literal
@@ -397,10 +398,9 @@ class _Checker:
                    "i tak będą odwołane", ids=[e.id, *clash])
 
 
-def analyze(ds: Dataset) -> tuple[EnvironmentState, FeasibilityReport]:
-  """Buduje stan otoczenia i raport wykonalności."""
+def analyze(ds: Dataset, period: tuple[dt.date, dt.date] | None = None) -> tuple[EnvironmentState, FeasibilityReport]:
   started = time.perf_counter()
-  state = build_state(ds)
+  state = build_state(ds, period=period)
   check = _Checker(state)
   check.classes()
   competences = check.lecturers()

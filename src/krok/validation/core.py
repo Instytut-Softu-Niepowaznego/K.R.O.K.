@@ -1,5 +1,7 @@
 """Walidator planu: rejestr reguł po `rule.id` i raport (docs/etap1/kryteria.md, „Jak liczymy: walidator”)."""
 
+import datetime as dt
+from collections.abc import Collection
 from time import perf_counter
 
 from krok.model import Dataset, Performance, Plan, PlanReport, RuleMetric, SoftMetrics, Target
@@ -49,16 +51,13 @@ def _check_rules(plan: Plan, ds: Dataset) -> None:
     raise ConfigError(f"timeGrid.daysByStudyMode nie ma dni dla trybów: {', '.join(missing)}")
 
 
-def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanReport:
-  """Ocenia plan regułami z `plan.rulesSnapshot`. `baseline` to plan bazowy dla `stabilnosc-planu`.
-
-  Nieznane albo powtórzone `id` reguły, `kind` bez obsługi, cel reguły twardej inny niż 0, tryb studiów bez dni,
-  brak wymaganego parametru albo nieznana statystyka w `target` → ConfigError.
-  """
+def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None, *,
+             affected_assignment_ids: Collection[str] = (),
+             period: tuple[dt.date, dt.date] | None = None) -> PlanReport:
   t0 = perf_counter()
   _check_rules(plan, ds)
   rules = plan.rules_snapshot.rules
-  ctx = build_context(plan, ds, baseline)
+  ctx = build_context(plan, ds, baseline, affected_assignment_ids=affected_assignment_ids, period=period)
 
   metrics, violations, warnings = [], [], []
   for rule in rules:
@@ -88,6 +87,8 @@ def validate(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> PlanRepor
                     warnings=warnings)
 
 
-def soft_metrics(plan: Plan, ds: Dataset, baseline: Plan | None = None) -> SoftMetrics:
-  """Wektor wartości włączonych reguł miękkich (klucz = `rule.id`): wejście uczenia wag (#38) i puli planów (#37)."""
-  return {m.rule_id: m.value for m in validate(plan, ds, baseline).metrics if m.kind == "soft"}
+def soft_metrics(plan: Plan, ds: Dataset, baseline: Plan | None = None, *,
+                 affected_assignment_ids: Collection[str] = (),
+                 period: tuple[dt.date, dt.date] | None = None) -> SoftMetrics:
+  return {m.rule_id: m.value for m in validate(plan, ds, baseline, affected_assignment_ids=affected_assignment_ids,
+                                               period=period).metrics if m.kind == "soft"}

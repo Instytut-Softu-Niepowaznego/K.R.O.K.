@@ -1,4 +1,6 @@
 """Stan otoczenia i raport wykonalności (#10)."""
+import datetime as dt
+
 import pytest
 
 from krok.generator import generate, load_preset
@@ -206,3 +208,23 @@ def test_rules_from_config_switch_checks():
   assert analyze(ds)[1].verdict == "infeasible"
   rule(ds, "blokady-zasobow").enabled = False
   assert analyze(ds)[1].verdict == "no-obstacles-found"
+
+
+def test_long_blocks_in_period_apply_and_short_blocks_are_ignored():
+  ds = data()
+  only_lec = next(lec.id for lec in ds.lecturers if lec.competences == ["systemy-operacyjne"])
+  start = dt.date(2026, 11, 2)
+  end = dt.date(2026, 11, 29)
+  long_block = ResourceBlock(id="ill-28", type="resourceBlock", from_=start, to=end, scope=Scope(lecturer_ids=[only_lec]))
+  short_block = ResourceBlock(id="ill-13", type="resourceBlock", from_=start, to=start + dt.timedelta(days=12),
+                              scope=Scope(lecturer_ids=[only_lec]))
+
+  ds_long = ds.model_copy(update={"calendar": ds.calendar.model_copy(update={"exceptions": [*ds.calendar.exceptions, long_block]})})
+  assert analyze(ds_long)[1].verdict == "infeasible"
+  assert analyze(ds_long, period=(start, end))[1].verdict == "infeasible"
+  assert analyze(ds_long, period=(end + dt.timedelta(days=1), end + dt.timedelta(days=14)))[1].verdict == "no-obstacles-found"
+
+  ds_short = ds.model_copy(update={"calendar": ds.calendar.model_copy(update={"exceptions": [*ds.calendar.exceptions, short_block]})})
+  assert analyze(ds_short, period=(start, end))[1].verdict == "no-obstacles-found"
+  ds_short_strict = ds_short.model_copy(update={"config": ds_short.config.model_copy(update={"long_change_min_days": 1})})
+  assert analyze(ds_short_strict, period=(start, end))[1].verdict == "infeasible"

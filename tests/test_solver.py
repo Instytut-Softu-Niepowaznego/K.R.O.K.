@@ -2,6 +2,7 @@ import datetime as dt
 
 from krok.generator import generate, load_preset
 from krok.model import Assignment, Availability, BreakOverride, Plan, ResourceBlock, RulesSnapshot, Scope, SolveResult
+from krok.perception import analyze
 from krok.solver import solve_plan
 from krok.validation import validate
 
@@ -115,6 +116,42 @@ def test_solves_kierunek_within_time_limit_and_obeys_config_rules():
   assert result.solve_seconds <= 120
   assert len(result.plan.assignments) == 416
   assert validate(result.plan, ds).valid
+
+  pinned_lids = {c.lecturer_id for c in ds.classes if c.lecturer_id}
+  easy_lid = next(a.lecturer_id for a in result.plan.assignments if a.lecturer_id not in pinned_lids)
+  easy_hit = {a.id for a in result.plan.assignments if a.lecturer_id == easy_lid}
+  orig_lec = next(lec for lec in ds.lecturers if lec.id == easy_lid)
+  sub = orig_lec.model_copy(update={"id": "P-SUB-TEST", "name": "Zastępca Testowy"})
+  sick_guaranteed = with_block(ds, 28, FROM, lecturer_ids=[easy_lid]).model_copy(update={
+    "lecturers": [*ds.lecturers, sub],
+    "subjects": [
+      s.model_copy(update={"lecturer_pools": {
+        f: ([*pool, sub.id] if easy_lid in pool else pool) for f, pool in s.lecturer_pools.items()
+      }}) if s.lecturer_pools is not None else s
+      for s in ds.subjects
+    ],
+  })
+  rep_zero = solve_plan(sick_guaranteed, FROM, TO, 60, current_plan=result.plan, movable_assignment_ids=easy_hit)
+  assert rep_zero.status in ("optimal", "feasible") and rep_zero.solve_seconds <= 60
+  report_zero = validate(rep_zero.plan, sick_guaranteed, baseline=result.plan, affected_assignment_ids=easy_hit,
+                         period=(FROM, TO))
+  assert report_zero.valid and easy_lid not in {a.lecturer_id for a in rep_zero.plan.assignments}
+  stab_zero = next(m for m in report_zero.metrics if m.rule_id == "stabilnosc-planu")
+  assert stab_zero.stats["changedUnaffected"] == 0 and stab_zero.met
+
+  assigned_lids = {a.lecturer_id for a in result.plan.assignments}
+  soft_lid = next(
+    x for x in ("P-0038", *(lec.id for lec in ds.lecturers))
+    if x in assigned_lids and analyze(with_block(ds, 28, FROM, lecturer_ids=[x]), period=(FROM, TO))[1].errors == 0
+  )
+  soft_hit = {a.id for a in result.plan.assignments if a.lecturer_id == soft_lid}
+  sick_soft = with_block(ds, 28, FROM, lecturer_ids=[soft_lid])
+  rep_soft = solve_plan(sick_soft, FROM, TO, 60, current_plan=result.plan, movable_assignment_ids=soft_hit)
+  assert rep_soft.status in ("optimal", "feasible") and rep_soft.solve_seconds <= 60
+  report_soft = validate(rep_soft.plan, sick_soft, baseline=result.plan, affected_assignment_ids=soft_hit, period=(FROM, TO))
+  assert report_soft.valid and soft_lid not in {a.lecturer_id for a in rep_soft.plan.assignments}
+  stab_soft = next(m for m in report_soft.metrics if m.rule_id == "stabilnosc-planu")
+  assert stab_soft.stats["changedUnaffected"] <= 15
 
   mini = dataset("mini")
   allowed = ["08:00", "10:00", "12:00", "14:00", "16:00"]
@@ -235,3 +272,61 @@ def test_handles_break_overrides_tight_windows_disabled_room_collisions_and_grow
       g.size = rooms_by_id[target_a.room_id].capacity + 1
   res_grow = solve_plan(ds_grow, FROM, TO, 30, current_plan=old_plan)
   assert res_grow.status in ("optimal", "feasible") and validate(res_grow.plan, ds_grow).valid
+
+
+def test_replan_shifts_unaffected_class_when_required_and_keeps_others():
+  ds = dataset("mini").model_copy(deep=True)
+  by_group = {c.group_id: c for c in ds.classes if c.room_type == "lab-it"}
+  c1, c2, c3 = list(by_group.values())[:3]
+  c1.units_per_week = c1.units_per_meeting = 2
+  c2.units_per_week = c2.units_per_meeting = 1
+  c3.units_per_week = c3.units_per_meeting = 2
+  c1.lecturer_id = c2.lecturer_id = None
+  l1, l2, l3 = ds.lecturers[:3]
+  for s in ds.subjects:
+    s.lecturer_pools = None
+  all_comps = sorted({s.competence for s in ds.subjects})
+  l1.competences = [next(s.competence for s in ds.subjects if s.id == c1.subject_id)]
+  l2.competences = all_comps
+  l3.competences = [next(s.competence for s in ds.subjects if s.id == c3.subject_id)]
+  l1.availability = [Availability(day="Pn", from_="08:00", to="09:40")]
+  l2.availability = [Availability(day="Pn", from_="08:00", to="09:40"), Availability(day="Wt", from_="08:00", to="08:45")]
+  l3.availability = [Availability(day="Śr", from_="08:00", to="09:40")]
+  c3.lecturer_id = l3.id
+  ds.lecturers = [l1, l2, l3]
+  ds.classes = [c1, c2, c3]
+  ds.calendar.exceptions = []
+  rooms = [r.id for r in ds.rooms if r.type == "lab-it"][:3]
+  old_plan = Plan(
+    plan_id="before-illness",
+    rules_snapshot=RulesSnapshot.from_config(ds.config),
+    assignments=[
+      Assignment(id=f"{c1.id}#1", class_id=c1.id, group_id=c1.group_id, lecturer_id=l1.id,
+                 room_id=rooms[0], day="Pn", start="08:00", units=2, parity=c1.parity),
+      Assignment(id=f"{c2.id}#1", class_id=c2.id, group_id=c2.group_id, lecturer_id=l2.id,
+                 room_id=rooms[1], day="Pn", start="08:00", units=1, parity=c2.parity),
+      Assignment(id=f"{c3.id}#1", class_id=c3.id, group_id=c3.group_id, lecturer_id=l3.id,
+                 room_id=rooms[2], day="Śr", start="08:00", units=2, parity=c3.parity),
+    ],
+  )
+  assert validate(old_plan, ds, period=(FROM, TO)).valid
+
+  sick = with_block(ds, 28, FROM, lecturer_ids=[l1.id])
+  hit = {f"{c1.id}#1"}
+  repaired = solve_plan(sick, FROM, TO, 30, current_plan=old_plan, movable_assignment_ids=hit)
+  assert repaired.status in ("optimal", "feasible")
+  report = validate(repaired.plan, sick, baseline=old_plan, affected_assignment_ids=hit, period=(FROM, TO))
+  assert report.valid
+  after = by_id(repaired.plan)
+  assert after[f"{c1.id}#1"].lecturer_id == l2.id and after[f"{c1.id}#1"].day == "Pn"
+  assert after[f"{c2.id}#1"].day == "Wt"
+  assert after[f"{c3.id}#1"] == by_id(old_plan)[f"{c3.id}#1"]
+  stab = next(m for m in report.metrics if m.rule_id == "stabilnosc-planu")
+  assert stab.stats == {"total": 2.0, "changedUnaffected": 1.0} and not stab.met
+
+  no_stab = sick.model_copy(deep=True)
+  for r in no_stab.config.rules:
+    if r.id == "stabilnosc-planu":
+      r.enabled = False
+  res_no_stab = solve_plan(no_stab, FROM, TO, 30, current_plan=old_plan, movable_assignment_ids=hit)
+  assert res_no_stab.status in ("optimal", "feasible") and validate(res_no_stab.plan, no_stab, period=(FROM, TO)).valid

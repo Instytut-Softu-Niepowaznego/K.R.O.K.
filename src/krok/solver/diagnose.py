@@ -17,12 +17,16 @@ def with_exceptions(ds: Dataset, exceptions: list[CalendarException]) -> Dataset
 
 
 def reasons_from_obstacles(obstacles: list[Problem], ds: Dataset, from_: dt.date, to: dt.date) -> list[InfeasibilityReason]:
-  blocks = [e for e in ds.calendar.exceptions if isinstance(e, ResourceBlock)]
+  period = (from_, to)
+  blocks = [
+    e for e in ds.calendar.exceptions
+    if isinstance(e, ResourceBlock) and ds.config.is_long_change(e.from_, e.to) and e.from_ <= to and e.to >= from_
+  ]
   everything = frozenset(range(len(blocks)))
 
   @cache
   def remaining(active: frozenset[int]) -> set[tuple[str, ...]]:
-    return _obstacles_without(ds, [blocks[i] for i in everything - active])
+    return _obstacles_without(ds, [blocks[i] for i in everything - active], period)
 
   def causes_of(key: tuple[str, ...]) -> tuple[int, ...]:
     active = everything
@@ -50,9 +54,9 @@ def reasons_from_obstacles(obstacles: list[Problem], ds: Dataset, from_: dt.date
   return reasons
 
 
-def _obstacles_without(ds: Dataset, blocks: list[ResourceBlock]) -> set[tuple[str, ...]]:
+def _obstacles_without(ds: Dataset, blocks: list[ResourceBlock], period: tuple[dt.date, dt.date]) -> set[tuple[str, ...]]:
   exceptions = [e for e in ds.calendar.exceptions if e not in blocks]
-  return {(p.code, *p.class_ids) for p in errors_from_report(analyze(with_exceptions(ds, exceptions))[1])}
+  return {(p.code, *p.class_ids) for p in errors_from_report(analyze(with_exceptions(ds, exceptions), period=period)[1])}
 
 
 def _blocked_resources(blocks: list[ResourceBlock], ds: Dataset) -> str:

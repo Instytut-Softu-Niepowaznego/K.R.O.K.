@@ -1,3 +1,4 @@
+import datetime as dt
 import random
 
 import pytest
@@ -247,3 +248,30 @@ def test_rules_are_data(mini, monkeypatch):
   blocked.calendar.exceptions.append(ResourceBlock(id="all", type="resourceBlock", from_=blocked.calendar.semester_start,
                                                    to=blocked.calendar.semester_end, scope=Scope(room_ids=fitting)))
   assert any(v.rule_id == "pojemnosc-sali" and v.class_ids == [c.id] for v in validate(plan, blocked).violations)
+
+
+def test_stability_distinguishes_affected_assignments_and_period_blocks(mini):
+  ds, plan = mini
+  changed = plan.model_copy(deep=True)
+  a0, a1 = changed.assignments[:2]
+  a0.start = "19:00" if a0.start != "19:00" else "08:00"
+  a1.start = "19:00" if a1.start != "19:00" else "08:00"
+
+  r_none = validate(changed, ds, baseline=plan)
+  m_none = next(m for m in r_none.metrics if m.rule_id == "stabilnosc-planu")
+  assert m_none.stats == {"total": 2.0, "changedUnaffected": 2.0} and not m_none.met
+
+  r_one = validate(changed, ds, baseline=plan, affected_assignment_ids=[a0.id])
+  m_one = next(m for m in r_one.metrics if m.rule_id == "stabilnosc-planu")
+  assert m_one.stats == {"total": 2.0, "changedUnaffected": 1.0} and not m_one.met
+
+  r_both = validate(changed, ds, baseline=plan, affected_assignment_ids=[a0.id, a1.id])
+  m_both = next(m for m in r_both.metrics if m.rule_id == "stabilnosc-planu")
+  assert m_both.stats == {"total": 2.0, "changedUnaffected": 0.0} and m_both.met
+
+  start, end = dt.date(2026, 11, 2), dt.date(2026, 11, 29)
+  block = ResourceBlock(id="ill-28", type="resourceBlock", from_=start, to=end,
+                        scope=Scope(room_ids=[plan.assignments[0].room_id]))
+  ds_blocked = ds.model_copy(update={"calendar": ds.calendar.model_copy(update={"exceptions": [*ds.calendar.exceptions, block]})})
+  assert any(v.rule_id == "blokady-zasobow" for v in validate(plan, ds_blocked, period=(start, end)).violations)
+  assert validate(plan, ds_blocked, period=(end + dt.timedelta(days=1), end + dt.timedelta(days=14))).valid
